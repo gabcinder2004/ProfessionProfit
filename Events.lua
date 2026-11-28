@@ -105,13 +105,20 @@ frame:SetScript("OnEvent", function(_, event, arg, ...)
     log("login: modern UI =", isModern(), "ProfessionsFrame =", ProfessionsFrame or "nil", "TradeSkillFrame =", TradeSkillFrame or "nil")
     createTabs("PLAYER_LOGIN")
   elseif event == "GET_ITEM_INFO_RECEIVED" then
-    -- Only items the table is waiting on (arg is the item ID).
+    -- Only items the table is waiting on (arg is the item ID). An item that
+    -- doesn't exist (success false) is never asked for again, and nothing
+    -- changed, so no refresh.
     if arg and ns.pendingItems[arg] then
       ns.pendingItems[arg] = nil
       if not next(ns.pendingItems) then ns.itemNamePending = false end
-      refreshSoon()
+      if (...) == false then
+        ns.itemFailed(arg)
+      else
+        refreshSoon()
+      end
     end
   elseif event == "TRADE_SKILL_SHOW" then
+    if ns.forgetRecipes then ns.forgetRecipes() end
     -- Blizzard may create the window after this event reaches us.
     createTabs("TRADE_SKILL_SHOW")
     C_Timer.After(0, function()
@@ -124,12 +131,16 @@ frame:SetScript("OnEvent", function(_, event, arg, ...)
     if event ~= "BAG_UPDATE_DELAYED" then
       forgetOpenRecipeIDs()
       ns.craftLookup = nil
+      -- The recipe list (learned, difficulty, profession) may have changed:
+      -- the Profit table reads it again on its next refresh.
+      if ns.forgetRecipes then ns.forgetRecipes() end
       updateTabsForOverview()
     end
     refreshSoon()
     if ns.updateQueueWindow then ns.updateQueueWindow() end
   elseif event == "TRADE_SKILL_CLOSE" then
     ns.craftLookup = nil
+    if ns.forgetRecipes then ns.forgetRecipes() end
     if ns.processing then stopProcessing("Stopped: the profession window was closed.") end
     C_Timer.After(0, syncQueueWindow)
   elseif event == "OWNED_AUCTIONS_UPDATED" then

@@ -77,6 +77,9 @@ local function recordTrainer()
   for _, kind in ipairs(restore) do pcall(SetTrainerServiceTypeFilter, kind, 0) end
   reading = nil
   log("trainer: saved", saved, "skill requirements; filters restored:", #restore)
-  if saved > 0 and ns.refreshSoon then ns.refreshSoon() end
+  if saved > 0 then
+    if ns.forgetRecipes then ns.forgetRecipes() end -- the Profit table keeps each recipe's levels with it
+    if ns.refreshSoon then ns.refreshSoon() end
+  end
 end
 ns.recordTrainer = recordTrainer

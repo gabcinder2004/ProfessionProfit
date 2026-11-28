@@ -65,14 +65,25 @@ end
 -- can't tell (not scanned today, or the price source doesn't say when it
 -- last saw an item - TSM).
 local function today(t) return date("%Y%m%d", t) == date("%Y%m%d") end
-local function notListed(recipe)
-  local id = recipe.productID
-  if not id or recipe.isEnchant then return false end
+
+-- The part of notListed() that's the same for every recipe: can it tell at
+-- all? The Profit table checks this once per refresh and passes it in,
+-- instead of once per recipe (each check built tables and date strings).
+local function canTellListed()
   local source = API.ActiveSource()
   if not (source and source.hasAge) then return false end
   local prof = professionName()
   local last = prof and lastScanTime(prof)
-  if not (last and today(last)) then return false end
+  return (last and today(last)) and true or false
+end
+ns.canTellListed = canTellListed
+
+-- canTell: canTellListed(), when the caller already has it.
+local function notListed(recipe, canTell)
+  local id = recipe.productID
+  if not id or recipe.isEnchant then return false end
+  if canTell == nil then canTell = canTellListed() end
+  if not canTell then return false end
   return API.PriceAge(id) ~= 0
 end
 ns.notListed = notListed

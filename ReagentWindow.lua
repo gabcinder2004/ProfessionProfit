@@ -33,7 +33,10 @@ end
 -- Priced recipes of the open profession by product: the Profit table's when
 -- it's open, else read here (cached for a second on the reagent window).
 local function liveByProduct()
-  if ns.panel and ns.panel:IsVisible() and ns.panel.byProduct then return ns.panel.byProduct end
+  if ns.panel and ns.panel:IsVisible() then
+    local map = ns.panelByProduct and ns.panelByProduct()
+    if map then return map end
+  end
   if not hostShown() then return ns.withKnown({}) end
   local cache = popup and popup.live
   if not cache or GetTime() - cache.t > 1 then

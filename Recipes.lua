@@ -9,12 +9,29 @@ ns.onInit(function(saved) db = saved end)
 local MODERN_DIFFICULTY = { [0] = "optimal", [1] = "medium", [2] = "easy", [3] = "trivial" }
 
 -- A recipe's schematic and output never change: read them once per recipe.
+-- Only what's used is kept - the game's schematic tables (every reagent
+-- slot's options, slot info, ...) for every recipe of every profession opened,
+-- learned or not, added up to megabytes held for the whole session.
+-- { outputItemID, quantityMin, reagents = { { itemID, quantity }, ... } }:
+-- the first item of each basic reagent slot.
 local schematics, outputs = {}, {}
+local function compactSchematic(s)
+  local basicType = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic
+  local reagents = {}
+  for _, slot in ipairs(s.reagentSlotSchematics or {}) do
+    local isBasic = basicType == nil or slot.reagentType == basicType
+    local first = slot.reagents and slot.reagents[1]
+    if isBasic and first and first.itemID then
+      reagents[#reagents + 1] = { first.itemID, slot.quantityRequired or 1 }
+    end
+  end
+  return { outputItemID = s.outputItemID, quantityMin = s.quantityMin, reagents = reagents }
+end
 local function schematicOf(recipeID)
   local s = schematics[recipeID]
   if s == nil then
     local ok, got = pcall(C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
-    s = ok and type(got) == "table" and got or false
+    s = ok and type(got) == "table" and compactSchematic(got) or false
     if s then schematics[recipeID] = s end -- unknown: ask again next time
   end
   return s or nil
@@ -23,7 +40,7 @@ local function outputOf(recipeID)
   local o = outputs[recipeID]
   if o == nil and C_TradeSkillUI.GetRecipeOutputItemData then
     local ok, got = pcall(C_TradeSkillUI.GetRecipeOutputItemData, recipeID)
-    o = ok and type(got) == "table" and got or false
+    o = ok and type(got) == "table" and { itemID = got.itemID, hyperlink = got.hyperlink } or false
     if o then outputs[recipeID] = o end
   end
   return o or nil
@@ -39,7 +56,6 @@ local function readModernRecipes(includeUnlearned)
     log("GetAllRecipeIDs failed", ids)
     return list
   end
-  local basicType = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic
   for _, recipeID in ipairs(ids) do
     local info = C_TradeSkillUI.GetRecipeInfo(recipeID)
     local unlearned = info and not info.learned
@@ -67,13 +83,9 @@ local function readModernRecipes(includeUnlearned)
         recipe.productName = itemName(outputID) or info.name
         recipe.link = recipe.link or ("item:" .. outputID)
       end
-      for _, slot in ipairs(schematic and schematic.reagentSlotSchematics or {}) do
-        local isBasic = basicType == nil or slot.reagentType == basicType
-        local first = slot.reagents and slot.reagents[1]
-        if isBasic and first and first.itemID then
-          recipe.reagents[#recipe.reagents + 1] = {
-            id = first.itemID, name = itemName(first.itemID), count = slot.quantityRequired or 1,
-          }
+      if schematic then
+        for _, r in ipairs(schematic.reagents) do
+          recipe.reagents[#recipe.reagents + 1] = { id = r[1], name = itemName(r[1]), count = r[2] }
         end
       end
       -- An unlearned recipe with nothing to price (no reagents) is noise.

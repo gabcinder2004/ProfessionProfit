@@ -208,19 +208,18 @@ local function selectRecipe(recipe)
   ns.showRecipesTab()
 end
 
-local function createRow(parent, index)
+-- Rows are pooled: only enough for the visible part of the table exist, and
+-- renderRows() points each at whichever recipe is scrolled into its place.
+local function createRow(parent)
   local row = CreateFrame("Button", nil, parent)
   row:SetHeight(ROW_HEIGHT)
-  row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -(index - 1) * ROW_HEIGHT)
-  row:SetPoint("RIGHT", parent, "RIGHT")
   local hl = row:CreateTexture(nil, "HIGHLIGHT")
   hl:SetAllPoints()
   hl:SetColorTexture(1, 1, 1, 0.08)
-  if index % 2 == 0 then
-    local stripe = row:CreateTexture(nil, "BACKGROUND")
-    stripe:SetAllPoints()
-    stripe:SetColorTexture(1, 1, 1, 0.03)
-  end
+  -- Every other line is striped (by its place in the list, set in renderRows).
+  row.stripe = row:CreateTexture(nil, "BACKGROUND")
+  row.stripe:SetAllPoints()
+  row.stripe:SetColorTexture(1, 1, 1, 0.03)
   row.cells = {}
   for _, col in ipairs(COLUMNS) do
     local fs = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -280,7 +279,7 @@ local function fillRow(row, recipe)
   c.name:SetText(recipe.name .. (recipe.made > 1 and (GREY .. " x" .. recipe.made .. "|r") or "")
     .. (recipe.unlearned and (GREY .. " (unlearned)|r") or ""))
   c.name:SetTextColor(unpack(DIFFICULTY_COLORS[recipe.difficulty] or { 1, 1, 1 }))
-  c.skill:SetText(ns.levelsText(recipe.levels))
+  c.skill:SetText(recipe.levelsText or ns.levelsText(recipe.levels))
   if recipe.stock == nil then
     c.stock:SetText(GREY .. "-|r")
   else
@@ -349,11 +348,12 @@ end
 local function bestProfit(recipe)
   local profit, margin = recipe.profit, recipe.margin
   if isBoP(recipe.productID) then profit, margin = nil, nil end
-  for _, other in ipairs({ recipe.shuffleProfit or false, recipe.vendorProfit or false }) do
-    if other and (not profit or other > profit) then
-      profit = other
-      margin = recipe.cost > 0 and profit / recipe.cost or nil
-    end
+  local shuffle, vendor = recipe.shuffleProfit, recipe.vendorProfit
+  if shuffle and (not profit or shuffle > profit) then
+    profit, margin = shuffle, recipe.cost > 0 and shuffle / recipe.cost or nil
+  end
+  if vendor and (not profit or vendor > profit) then
+    profit, margin = vendor, recipe.cost > 0 and vendor / recipe.cost or nil
   end
   return profit, margin
 end
@@ -383,31 +383,128 @@ local function passesFilters(recipe)
   return profitOK and marginOK
 end
 
+-- The open profession's recipes, read once and kept until the list can have
+-- changed: TRADE_SKILL_* events, a trainer visit (learn levels) and the tab
+-- opening all call ns.forgetRecipes() (Events.lua, Levels.lua). Reading
+-- them asks the game for every recipe of the profession (hundreds, with
+-- unlearned ones) and builds fresh tables for each; doing that on every
+-- refresh - every price update, bag change and item info arrival, up to once
+-- a second - was most of the table's cost and a steady stream of garbage.
+-- Prices, stock and filters are still worked out on every refresh.
+local recipeCache -- { key = profession, skill and filter, list = recipes }
+local function cachedRecipes(includeUnlearned, prof, rank)
+  -- A skill-up changes difficulty colours: part of the key too.
+  local key = tostring(prof) .. "|" .. tostring(rank) .. (includeUnlearned and "|all" or "|learned")
+  if recipeCache and recipeCache.key == key then return recipeCache.list end
+  local list = readRecipes(includeUnlearned)
+  for _, recipe in ipairs(list) do
+    recipe.levels = ns.skillLevels(recipe)
+    recipe.levelsText = ns.levelsText(recipe.levels)
+  end
+  -- An empty list is usually the game not having sent the recipes yet: ask again next time.
+  recipeCache = #list > 0 and { key = key, list = list } or nil
+  log("recipes read:", key, #list)
+  return list
+end
+
+local function forgetRecipes() recipeCache = nil end
+ns.forgetRecipes = forgetRecipes
+
+-- Show recipes shown[first..] in the pooled rows. Each row sits at its
+-- recipe's place in the scroll child (so the scroll bar and wheel work as
+-- before) and the line at place k always uses pool slot k mod pool size, so
+-- scrolling one line refills one row, not all of them. force: refill every
+-- visible row (after a refresh: prices or filters changed).
+local function renderRows(force)
+  if not panel or not panel.scroll then return end
+  local shown, rows, scroll = panel.shown or {}, panel.rows, panel.scroll
+  local viewHeight = scroll:GetHeight()
+  local pool = math.ceil(math.max(viewHeight, ROW_HEIGHT) / ROW_HEIGHT) + 1
+  if pool ~= panel.poolSize then panel.poolSize, force = pool, true end
+  -- The scroll range catches up with a shorter list a frame later: clamp.
+  local offset = math.min(scroll:GetVerticalScroll(), math.max(#shown * ROW_HEIGHT - viewHeight, 0))
+  local first = math.floor(math.max(offset, 0) / ROW_HEIGHT) + 1
+  local last = math.min(first + pool - 1, #shown)
+  local used = panel.usedSlots or {}
+  panel.usedSlots = used
+  for slot in pairs(used) do used[slot] = nil end
+  for index = first, last do
+    local slot = (index - 1) % pool + 1
+    local row = rows[slot]
+    if not row then
+      row = createRow(panel.content)
+      rows[slot] = row
+    end
+    used[slot] = true
+    local recipe = shown[index]
+    if force or row.index ~= index or row.recipe ~= recipe or not row:IsShown() then
+      if row.index ~= index then
+        row.index = index
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", panel.content, "TOPLEFT", 0, -(index - 1) * ROW_HEIGHT)
+        row:SetPoint("RIGHT", panel.content, "RIGHT")
+        row.stripe:SetShown(index % 2 == 0)
+      end
+      fillRow(row, recipe)
+      -- A tooltip on a row that now shows another recipe follows it.
+      if GameTooltip:IsOwned(row) then showRecipeTooltip(row) end
+    end
+  end
+  for slot, row in pairs(rows) do -- pairs: after a resize the pool can have gaps
+    if not used[slot] and (row:IsShown() or row.recipe) then
+      row:Hide()
+      row.recipe, row.index = nil, nil
+    end
+  end
+end
+
+-- The open profession's learned recipes by product plus what your other
+-- professions and characters make (ns.withKnown), priced - for the craft
+-- queue's reagent crafting. Built the first time it's needed after a refresh
+-- instead of on every refresh (pricing every saved recipe of every character).
+local function panelByProduct()
+  if not (panel and panel.recipes) then return nil end
+  if not panel.byProduct then
+    local byProduct = {}
+    for _, recipe in ipairs(panel.recipes) do
+      -- Only learned recipes can craft reagents for the queue.
+      if recipe.productID and not recipe.unlearned then byProduct[recipe.productID] = recipe end
+    end
+    panel.byProduct = ns.inPricePass(function() return ns.withKnown(byProduct) end)
+  end
+  return panel.byProduct
+end
+ns.panelByProduct = panelByProduct
+
 function refresh()
   if not panel or not panel:IsVisible() then return end
   local prof, rank, maxRank = professionInfo()
   panel.title:SetText((prof or "Profession") .. " Profit" .. (rank and (GREY .. "  (" .. rank .. "/" .. maxRank .. ")|r") or ""))
 
-  local recipes = readRecipes(ns.recipeFilter() ~= "learned")
-  log("refresh", prof, #recipes, "recipes")
+  local recipes = cachedRecipes(ns.recipeFilter() ~= "learned", prof, rank)
+  local canTell = ns.canTellListed() -- the same for every recipe: checked once
+  local itemName = ns.itemName
   local shown = {}
+  local profitable, unlearned, enchanting = 0, 0, false
   for _, recipe in ipairs(recipes) do
+    -- Reagent names that hadn't loaded when the list was read.
+    for _, reagent in ipairs(recipe.reagents) do
+      if not reagent.name and reagent.id then reagent.name = itemName(reagent.id) end
+    end
     evaluate(recipe)
-    recipe.levels = ns.skillLevels(recipe)
     -- unlisted: none on the AH now. notListed: that, with a last known
     -- price to go by (no price at all is "Missing prices" instead).
-    recipe.unlisted = ns.notListed(recipe)
+    recipe.unlisted = ns.notListed(recipe, canTell)
     recipe.notListed = recipe.unlisted and recipe.sell ~= nil
     if passesFilters(recipe) then shown[#shown + 1] = recipe end
+    if recipe.profit and recipe.profit > 0 then profitable = profitable + 1 end
+    if recipe.unlearned then unlearned = unlearned + 1 end
+    if recipe.isEnchant then enchanting = true end
   end
   sortRecipes(shown)
   panel.shown = shown
-  local byProduct = {}
-  for _, recipe in ipairs(recipes) do
-    -- Only learned recipes can craft reagents for the queue.
-    if recipe.productID and not recipe.unlearned then byProduct[recipe.productID] = recipe end
-  end
-  panel.byProduct = ns.withKnown(byProduct)
+  panel.recipes = recipes
+  panel.byProduct = nil -- prices changed: rebuilt when next needed (panelByProduct)
 
   local content = panel.content
   -- After moving to another window (Daylight UI's), the scroll frame can report
@@ -415,20 +512,8 @@ function refresh()
   local sw = panel.scroll and panel.scroll:GetWidth()
   if sw and sw > 1 then content:SetWidth(sw) end
   content:SetHeight(math.max(#shown * ROW_HEIGHT, 1))
-  for i, recipe in ipairs(shown) do
-    panel.rows[i] = panel.rows[i] or createRow(content, i)
-    fillRow(panel.rows[i], recipe)
-  end
-  for i = #shown + 1, #panel.rows do
-    panel.rows[i]:Hide()
-    panel.rows[i].recipe = nil
-  end
+  renderRows(true)
 
-  local profitable, unlearned = 0, 0
-  for _, recipe in ipairs(recipes) do
-    if recipe.profit and recipe.profit > 0 then profitable = profitable + 1 end
-    if recipe.unlearned then unlearned = unlearned + 1 end
-  end
   -- Keep the reagent panel's Add to Queue preview current.
   if ns.popup and ns.popup:IsShown() and not ns.popup.recipe then ns.showBatch() end -- prices may have changed
   local shownText = #shown < #recipes and (", %d shown"):format(#shown) or ""
@@ -442,19 +527,19 @@ function refresh()
     header.label:SetText(header.title .. arrow)
   end
   -- Enchanting is the only profession with enchant recipes.
-  local enchanting = false
-  for _, recipe in ipairs(recipes) do
-    if recipe.isEnchant then enchanting = true break end
-  end
   panel.deScanButton:SetShown(enchanting)
   updateScanButton()
 end
 
 -- Report a refresh error in chat (once per message) instead of failing silently.
+-- The whole refresh is one price pass (Core.lua: each item's price read once).
 do
   local refreshBody, reported = refresh, {}
-  refresh = function(...)
-    local ok, err = xpcall(refreshBody, function(e) return tostring(e) .. "\n" .. (debugstack and debugstack(2, 6, 0) or "") end, ...)
+  local function onError(e) return tostring(e) .. "\n" .. (debugstack and debugstack(2, 6, 0) or "") end
+  refresh = function()
+    ns.beginPricePass()
+    local ok, err = xpcall(refreshBody, onError)
+    ns.endPricePass()
     if not ok then
       local first = tostring(err):match("^[^\n]*")
       if not reported[first] then
@@ -818,7 +903,15 @@ local function createPanel(host)
   panel.content:SetSize(1, 1)
   scroll:SetScrollChild(panel.content)
   panel.scroll = scroll
-  scroll:SetScript("OnSizeChanged", function(self, width) panel.content:SetWidth(width) end)
+  scroll:SetScript("OnSizeChanged", function(self, width)
+    panel.content:SetWidth(width)
+    renderRows() -- taller: more rows in view
+  end)
+  -- Scrolling (wheel, bar, or the range shrinking under a shorter list)
+  -- brings other recipes into view. Hooked: the template's own handlers
+  -- keep driving the scroll bar.
+  scroll:HookScript("OnVerticalScroll", function() renderRows() end)
+  scroll:HookScript("OnScrollRangeChanged", function() renderRows() end)
   panel.rows = {}
 
   -- Craft queue controls (bottom right)
@@ -943,8 +1036,14 @@ local function createPanel(host)
     queueBar:Show()
     if scroll:GetWidth() > 1 then panel.content:SetWidth(scroll:GetWidth()) end
     expandAll()
+    forgetRecipes() -- opening the tab always reads the list fresh
     refresh()
-    C_Timer.After(0.05, refresh) -- again once a just-moved window has laid out
+    -- Re-measure once a just-moved window has laid out (nothing to re-price).
+    C_Timer.After(0.05, function()
+      if not panel:IsVisible() then return end
+      if scroll:GetWidth() > 1 then panel.content:SetWidth(scroll:GetWidth()) end
+      renderRows(true)
+    end)
   end)
   -- Hooks OnShow / OnHide, so after the scripts above are set. A problem
   -- with the (secure) Disenchant button must never cost the whole tab.

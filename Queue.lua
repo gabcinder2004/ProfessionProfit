@@ -277,7 +277,7 @@ ns.dropSub = dropSub
 -- How many to craft is worked out later from your bags (computeQueue).
 local function subReagents(recipe, crafts, byProduct)
   local list = {}
-  byProduct = byProduct or (ns.panel and ns.panel.byProduct) or {}
+  byProduct = byProduct or (ns.panelByProduct and ns.panelByProduct()) or {}
   crafts = math.max(crafts or 1, 1)
   for _, reagent in ipairs(recipe.reagents) do
     local sub = reagent.id and byProduct[reagent.id]

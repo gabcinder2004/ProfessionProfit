@@ -202,16 +202,31 @@ ns.expandAll = expandAll
 -- Items whose info was asked for and hasn't arrived: the table refreshes
 -- when one of these arrives, not on every item the game loads (in a city
 -- that's a constant stream of other players' gear).
+-- An item the game never sends (it doesn't exist on this server, or its info
+-- arrives empty) is asked for at most MAX_ITEM_REQUESTS times: asking again
+-- after every answer refreshed the table once a second, forever, while it
+-- was open (GET_ITEM_INFO_RECEIVED -> refresh -> ask again -> ...).
+local MAX_ITEM_REQUESTS = 3
 ns.itemNamePending = false
 ns.pendingItems = {}
+local itemRequests = {}
 local function waitFor(itemID)
   if not ns.pendingItems[itemID] then
+    local asked = itemRequests[itemID] or 0
+    if asked >= MAX_ITEM_REQUESTS then return end
+    itemRequests[itemID] = asked + 1
     ns.pendingItems[itemID] = true
     RequestLoadItemDataByID(itemID)
   end
   ns.itemNamePending = true
 end
 ns.waitForItem = waitFor
+
+-- GET_ITEM_INFO_RECEIVED said the item doesn't exist: never ask again.
+local function itemFailed(itemID)
+  itemRequests[itemID] = MAX_ITEM_REQUESTS
+end
+ns.itemFailed = itemFailed
 
 local function itemName(itemID)
   local name = itemID and GetItemInfo(itemID)
@@ -222,17 +237,37 @@ ns.itemName = itemName
 
 -- Bind on pickup: can't be sold on the AH. Unknown until the item's data
 -- has loaded (the table refreshes when it arrives).
+-- An item's bind type and vendor sell price never change, so each is read
+-- once (the Profit table asks for every recipe on every refresh).
 local BIND_ON_PICKUP = (Enum and Enum.ItemBind and Enum.ItemBind.OnAcquire) or 1
+local bopCache, sellPriceCache = {}, {}
 local function isBoP(itemID)
   if not itemID then return false end
+  local bop = bopCache[itemID]
+  if bop ~= nil then return bop end
   local name, _, _, _, _, _, _, _, _, _, _, _, _, bindType = GetItemInfo(itemID)
   if not name then
     waitFor(itemID)
     return false
   end
-  return bindType == BIND_ON_PICKUP
+  bop = bindType == BIND_ON_PICKUP
+  bopCache[itemID] = bop
+  return bop
 end
 ns.isBoP = isBoP
+
+-- What a vendor pays for one; nil until the item's info has loaded.
+local function vendorSellPrice(itemID)
+  local price = sellPriceCache[itemID]
+  if price ~= nil then return price end
+  price = select(11, GetItemInfo(itemID))
+  if not price then
+    waitFor(itemID)
+    return nil
+  end
+  sellPriceCache[itemID] = price
+  return price
+end
 
 ------------------------------------------------------------------------------
 -- Stock: crafted items you own (bags + bank + your active auctions)
@@ -241,8 +276,14 @@ ns.isBoP = isBoP
 local GetItemCount = (C_Item and C_Item.GetItemCount) or GetItemCount
 ns.GetItemCount = GetItemCount
 
+-- Built once the player's name is known (it's asked for per recipe).
+local charKeyCached
 local function charKey()
-  return (UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "?")
+  if charKeyCached then return charKeyCached end
+  local name = UnitName("player")
+  local key = (name or "?") .. "-" .. (GetRealmName and GetRealmName() or "?")
+  if name and name ~= "" and name ~= UNKNOWNOBJECT then charKeyCached = key end
+  return key
 end
 ns.charKey = charKey
 
@@ -305,16 +346,64 @@ ns.priceOpts = priceOpts
 local function evaluateVendor(recipe)
   recipe.vendorSell, recipe.vendorProfit, recipe.vendorIncomplete = nil, nil, nil
   if not recipe.productID then return end
-  local sellPrice = select(11, GetItemInfo(recipe.productID))
-  if not sellPrice then
-    waitFor(recipe.productID)
-    return
-  end
-  if sellPrice <= 0 then return end
+  local sellPrice = vendorSellPrice(recipe.productID)
+  if not sellPrice or sellPrice <= 0 then return end
   recipe.vendorSell = sellPrice
   recipe.vendorProfit = sellPrice * (recipe.made or 1) - (recipe.cost or 0)
   recipe.vendorIncomplete = (recipe.staleCount or 0) > 0 or (recipe.shortCount or 0) > 0 or nil
 end
+
+-- Price passes: pricing hundreds of recipes at once asks for the same
+-- reagent's AH price, age and vendor price over and over (Iron Bar in dozens
+-- of recipes, each price read twice per reagent), and Auctionator's age
+-- lookup copies and sorts the item's whole price history on every call.
+-- Between beginPricePass() and endPricePass() each answer is read once and
+-- remembered; prices can't change in between (it all runs in one frame).
+-- LibCraftProfit reads them through lib.AHPrice / lib.VendorPrice /
+-- lib.PriceAge, so those are swapped for remembering versions for the pass
+-- and always put back (callers end the pass even after an error).
+local passDepth, passOriginals = 0, nil
+local NONE = false -- remembered "no price"
+local function remembering(fn)
+  local seen = {}
+  return function(itemID)
+    if itemID == nil then return fn(itemID) end
+    local value = seen[itemID]
+    if value == nil then
+      value = fn(itemID)
+      if value == nil then value = NONE end
+      seen[itemID] = value
+    end
+    if value == NONE then return nil end
+    return value
+  end
+end
+local function beginPricePass()
+  passDepth = passDepth + 1
+  if passDepth > 1 then return end
+  passOriginals = { API.AHPrice, API.VendorPrice, API.PriceAge }
+  API.AHPrice = remembering(passOriginals[1])
+  API.VendorPrice = remembering(passOriginals[2])
+  API.PriceAge = remembering(passOriginals[3])
+end
+local function endPricePass()
+  if passDepth == 0 then return end
+  passDepth = passDepth - 1
+  if passDepth > 0 then return end
+  API.AHPrice, API.VendorPrice, API.PriceAge = passOriginals[1], passOriginals[2], passOriginals[3]
+  passOriginals = nil
+end
+ns.beginPricePass, ns.endPricePass = beginPricePass, endPricePass
+
+-- fn() inside a price pass; errors still end the pass, then propagate.
+local function inPricePass(fn)
+  beginPricePass()
+  local ok, a, b = pcall(fn)
+  endPricePass()
+  if not ok then error(a, 0) end
+  return a, b
+end
+ns.inPricePass = inPricePass
 
 local function evaluate(recipe)
   API.Evaluate(recipe)
