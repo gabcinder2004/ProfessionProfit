@@ -13,3 +13,4 @@ optional-dependencies:
 
 ignore:
   - README.md
+  - Tools

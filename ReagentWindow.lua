@@ -506,7 +506,8 @@ ns.createPopup = createPopup
 local function profitableSteps()
   local steps, skippedIncomplete, skippedStock = {}, 0, 0
   for _, recipe in ipairs(ns.panel.shown or {}) do
-    if recipe.profit and recipe.profit > 0 then
+    -- Unlearned recipes only when the table is set to Unlearned only.
+    if recipe.profit and recipe.profit > 0 and (not recipe.unlearned or ns.recipeFilter() == "unlearned") then
       if recipe.incomplete then
         skippedIncomplete = skippedIncomplete + 1
       else

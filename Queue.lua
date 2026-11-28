@@ -366,10 +366,21 @@ local function queueOrdered(steps)
 end
 ns.queueOrdered = queueOrdered
 
+-- Is this recipe one you haven't learned yet? Asked live, so a recipe you
+-- queued before learning it becomes craftable as soon as you learn it.
+-- False when the game can't say (its profession isn't open).
+local function recipeUnlearned(recipeID)
+  if not recipeID or not (C_TradeSkillUI and C_TradeSkillUI.GetRecipeInfo) then return false end
+  local ok, info = pcall(C_TradeSkillUI.GetRecipeInfo, recipeID)
+  return ok and type(info) == "table" and info.learned == false
+end
+ns.recipeUnlearned = recipeUnlearned
+
 -- How many of a queue entry can be crafted right now (its profession must
--- be the one open).
+-- be the one open, and the recipe learned).
 local function craftableNow(entry)
   if not hostShown() or not inOpenProfession(entry) then return 0 end
+  if recipeUnlearned(entry.recipeID) then return 0 end
   if C_TradeSkillUI.GetCraftableCount then
     local ok, n = pcall(C_TradeSkillUI.GetCraftableCount, entry.recipeID)
     if ok and type(n) == "number" then return n end

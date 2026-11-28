@@ -20,7 +20,7 @@ for _, event in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "TRADE_SKILL_SHOW", "TR
   "BAG_UPDATE_DELAYED", "GET_ITEM_INFO_RECEIVED", "OWNED_AUCTIONS_UPDATED",
   "PLAYERBANKSLOTS_CHANGED", "BANKFRAME_OPENED", "UNIT_SPELLCAST_SUCCEEDED",
   "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED",
-  "MAIL_SHOW", "MAIL_CLOSED", "PLAYER_MONEY", "TRAINER_SHOW", "TRAINER_CLOSED", "MERCHANT_SHOW", "MERCHANT_CLOSED" }) do
+  "MAIL_SHOW", "MAIL_CLOSED", "PLAYER_MONEY", "TRAINER_SHOW", "TRAINER_UPDATE", "TRAINER_CLOSED", "MERCHANT_SHOW", "MERCHANT_CLOSED" }) do
   pcall(frame.RegisterEvent, frame, event)
 end
 
@@ -84,7 +84,9 @@ frame:SetScript("OnEvent", function(_, event, arg, ...)
 
   -- The table sits a strata above the profession window, so it would cover a
   -- trainer opened next to it: show Recipes while training, then switch back.
-  if event == "TRAINER_SHOW" then
+  if event == "TRAINER_SHOW" or event == "TRAINER_UPDATE" then
+    pcall(ns.recordTrainer) -- skill requirements, for the Skill column
+    if event == "TRAINER_UPDATE" then return end
     log("trainer opened; profit table visible:", ns.panel and ns.panel:IsVisible() or false)
     if ns.panel and ns.panel:IsShown() then
       ns.panel.trainerHid = true
@@ -103,8 +105,10 @@ frame:SetScript("OnEvent", function(_, event, arg, ...)
     log("login: modern UI =", isModern(), "ProfessionsFrame =", ProfessionsFrame or "nil", "TradeSkillFrame =", TradeSkillFrame or "nil")
     createTabs("PLAYER_LOGIN")
   elseif event == "GET_ITEM_INFO_RECEIVED" then
-    if ns.itemNamePending then
-      ns.itemNamePending = false
+    -- Only items the table is waiting on (arg is the item ID).
+    if arg and ns.pendingItems[arg] then
+      ns.pendingItems[arg] = nil
+      if not next(ns.pendingItems) then ns.itemNamePending = false end
       refreshSoon()
     end
   elseif event == "TRADE_SKILL_SHOW" then

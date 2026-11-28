@@ -54,6 +54,8 @@ local function attachTo(host)
     end
   end
   if ns.panel:IsShown() then raiseAbove(host) end
+  -- Re-measure and redraw once the new window has laid out.
+  C_Timer.After(0.05, function() if ns.refresh then ns.refresh() end end)
 end
 
 -- The overview page (no profession picked) has no recipes to price: hide
@@ -81,14 +83,38 @@ local function updateTabsForOverview()
 end
 ns.updateTabsForOverview = updateTabsForOverview
 
+-- Daylight UI: its window shows a moment after the game's (parked) one, and
+-- hides when it hands a list back to the game's window (guild, NPC crafting).
+-- Follow it so the tabs and panel sit wherever the player can see them.
+local daylightHooked = false
+local function hookDaylight()
+  local d = ns.daylightHost()
+  if daylightHooked or not d then return end
+  daylightHooked = true
+  log("Daylight UI profession window found:", d)
+  d:HookScript("OnShow", function()
+    attachTo(d)
+    refreshSoon()
+    updateTabsForOverview()
+    C_Timer.After(0.3, syncQueueWindow)
+  end)
+  d:HookScript("OnHide", function()
+    local base = baseHost()
+    if base then attachTo(base) end
+  end)
+  if d:IsShown() then attachTo(d) end
+end
+
 local baseHooked = false
 local function hookBase()
+  hookDaylight()
   local base = baseHost()
   if baseHooked or not base then return end
   baseHooked = true
   base:HookScript("OnShow", function()
     log("host OnShow")
-    attachTo(base)
+    hookDaylight()
+    attachTo(ns.visibleHost())
     refreshSoon()
     updateTabsForOverview()
     C_Timer.After(0.3, syncQueueWindow)

@@ -8,8 +8,32 @@ ns.onInit(function(saved) db = saved end)
 
 local MODERN_DIFFICULTY = { [0] = "optimal", [1] = "medium", [2] = "easy", [3] = "trivial" }
 
-local function readModernRecipes()
-  local list = {}
+-- A recipe's schematic and output never change: read them once per recipe.
+local schematics, outputs = {}, {}
+local function schematicOf(recipeID)
+  local s = schematics[recipeID]
+  if s == nil then
+    local ok, got = pcall(C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
+    s = ok and type(got) == "table" and got or false
+    if s then schematics[recipeID] = s end -- unknown: ask again next time
+  end
+  return s or nil
+end
+local function outputOf(recipeID)
+  local o = outputs[recipeID]
+  if o == nil and C_TradeSkillUI.GetRecipeOutputItemData then
+    local ok, got = pcall(C_TradeSkillUI.GetRecipeOutputItemData, recipeID)
+    o = ok and type(got) == "table" and got or false
+    if o then outputs[recipeID] = o end
+  end
+  return o or nil
+end
+
+-- includeUnlearned: also list recipes of this profession you haven't learned
+-- yet (flagged recipe.unlearned), so their profit can be checked before
+-- buying or training them. They're never saved as known or queued.
+local function readModernRecipes(includeUnlearned)
+  local list, learnedList = {}, {}
   local ok, ids = pcall(C_TradeSkillUI.GetAllRecipeIDs)
   if not ok or type(ids) ~= "table" then
     log("GetAllRecipeIDs failed", ids)
@@ -18,19 +42,21 @@ local function readModernRecipes()
   local basicType = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic
   for _, recipeID in ipairs(ids) do
     local info = C_TradeSkillUI.GetRecipeInfo(recipeID)
-    if info and info.learned and not info.isDummyRecipe and not info.isGatheringRecipe and not info.isRecraft then
-      local schematic = C_TradeSkillUI.GetRecipeSchematic(recipeID, false)
+    local unlearned = info and not info.learned
+    if info and (info.learned or includeUnlearned) and not info.isDummyRecipe and not info.isGatheringRecipe and not info.isRecraft then
+      local schematic = schematicOf(recipeID)
       local recipe = {
         key = recipeID, recipeID = recipeID, name = info.name or ("recipe " .. recipeID),
-        difficulty = MODERN_DIFFICULTY[info.relativeDifficulty] or "trivial",
-        numAvailable = info.numAvailable or 0, reagents = {},
+        difficulty = unlearned and "unlearned" or MODERN_DIFFICULTY[info.relativeDifficulty] or "trivial",
+        numAvailable = unlearned and 0 or info.numAvailable or 0, reagents = {},
+        unlearned = unlearned or nil,
         made = math.max(schematic and schematic.quantityMin or 1, 1),
         isEnchant = info.isEnchantingRecipe and true or false,
       }
       local outputID = schematic and schematic.outputItemID
-      if not outputID and C_TradeSkillUI.GetRecipeOutputItemData then
-        local okOut, out = pcall(C_TradeSkillUI.GetRecipeOutputItemData, recipeID)
-        if okOut and out then
+      if not outputID then
+        local out = outputOf(recipeID)
+        if out then
           outputID = out.itemID or idFromLink(out.hyperlink)
           recipe.link = out.hyperlink
         end
@@ -50,11 +76,15 @@ local function readModernRecipes()
           }
         end
       end
-      list[#list + 1] = recipe
+      -- An unlearned recipe with nothing to price (no reagents) is noise.
+      if not unlearned or #recipe.reagents > 0 then
+        list[#list + 1] = recipe
+        if not unlearned then learnedList[#learnedList + 1] = recipe end
+      end
     end
   end
   -- Saved for planning reagent crafts from other professions and characters.
-  if ns.recordKnown then ns.recordKnown(list, professionInfo(true)) end
+  if ns.recordKnown then ns.recordKnown(learnedList, professionInfo(true)) end
   return list
 end
 
@@ -88,8 +118,8 @@ local function readClassicRecipes()
   return list
 end
 
-local function readRecipes()
-  if isModern() then return readModernRecipes() end
+local function readRecipes(includeUnlearned)
+  if isModern() then return readModernRecipes(includeUnlearned) end
   return readClassicRecipes()
 end
 ns.readRecipes = readRecipes

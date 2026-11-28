@@ -36,8 +36,17 @@ ns.RED = RED; ns.GREY = GREY; ns.GREEN = GREEN
 
 local DIFFICULTY_COLORS = {
   optimal = { 1, 0.5, 0.25 }, medium = { 1, 1, 0 }, easy = { 0.25, 0.75, 0.25 }, trivial = { 0.55, 0.55, 0.55 },
+  unlearned = { 0.75, 0.45, 0.95 }, -- not learned yet ("Unlearned" filter)
 }
 ns.DIFFICULTY_COLORS = DIFFICULTY_COLORS
+
+-- Which recipes the Profit table lists (db.recipeFilter): nil = all,
+-- "learned", or "unlearned". Older saves used db.hideUnlearned.
+local function recipeFilter()
+  if db.hideUnlearned then db.recipeFilter, db.hideUnlearned = "learned", nil end
+  return db.recipeFilter
+end
+ns.recipeFilter = recipeFilter
 
 local function msg(text)
   DEFAULT_CHAT_FRAME:AddMessage("|cffffd100ProfessionProfit:|r " .. text)
@@ -136,6 +145,22 @@ local function hostFrame()
 end
 ns.hostFrame = hostFrame
 
+-- Daylight UI replaces the profession window with its own (DaylightUICraft) and
+-- parks the game's frame invisibly off screen, where it keeps running. Anything
+-- the player should see goes on Daylight's window while it's open.
+local function daylightHost()
+  local d = rawget(_G, "DaylightUICraft")
+  if type(d) == "table" and d.IsShown then return d end
+end
+ns.daylightHost = daylightHost
+
+local function visibleHost()
+  local d = daylightHost()
+  if d and d:IsShown() then return d end
+  return baseHost()
+end
+ns.visibleHost = visibleHost
+
 local function hostShown()
   local host = baseHost()
   return host and host:IsShown()
@@ -174,13 +199,23 @@ local function expandAll()
 end
 ns.expandAll = expandAll
 
+-- Items whose info was asked for and hasn't arrived: the table refreshes
+-- when one of these arrives, not on every item the game loads (in a city
+-- that's a constant stream of other players' gear).
 ns.itemNamePending = false
+ns.pendingItems = {}
+local function waitFor(itemID)
+  if not ns.pendingItems[itemID] then
+    ns.pendingItems[itemID] = true
+    RequestLoadItemDataByID(itemID)
+  end
+  ns.itemNamePending = true
+end
+ns.waitForItem = waitFor
+
 local function itemName(itemID)
   local name = itemID and GetItemInfo(itemID)
-  if not name and itemID then
-    RequestLoadItemDataByID(itemID)
-    ns.itemNamePending = true
-  end
+  if not name and itemID then waitFor(itemID) end
   return name
 end
 ns.itemName = itemName
@@ -192,8 +227,7 @@ local function isBoP(itemID)
   if not itemID then return false end
   local name, _, _, _, _, _, _, _, _, _, _, _, _, bindType = GetItemInfo(itemID)
   if not name then
-    RequestLoadItemDataByID(itemID)
-    ns.itemNamePending = true
+    waitFor(itemID)
     return false
   end
   return bindType == BIND_ON_PICKUP
@@ -263,8 +297,28 @@ local function priceOpts()
 end
 ns.priceOpts = priceOpts
 
+-- Vendor profit: what a merchant pays for the crafted item (GetItemInfo's
+-- sell price) times the number made, minus the craft cost. The embedded
+-- LibCraftProfit (MINOR 5) doesn't set these, so the Vendor column showed
+-- "-" for every recipe. Left nil when the item can't be sold to a vendor
+-- (sell price 0) or its item info hasn't loaded yet (it fills on a refresh).
+local function evaluateVendor(recipe)
+  recipe.vendorSell, recipe.vendorProfit, recipe.vendorIncomplete = nil, nil, nil
+  if not recipe.productID then return end
+  local sellPrice = select(11, GetItemInfo(recipe.productID))
+  if not sellPrice then
+    waitFor(recipe.productID)
+    return
+  end
+  if sellPrice <= 0 then return end
+  recipe.vendorSell = sellPrice
+  recipe.vendorProfit = sellPrice * (recipe.made or 1) - (recipe.cost or 0)
+  recipe.vendorIncomplete = (recipe.staleCount or 0) > 0 or (recipe.shortCount or 0) > 0 or nil
+end
+
 local function evaluate(recipe)
   API.Evaluate(recipe)
+  evaluateVendor(recipe)
   if recipe.productID then
     recipe.stock, recipe.stockBags, recipe.stockBank, recipe.stockAH = stockOf(recipe.productID)
   else

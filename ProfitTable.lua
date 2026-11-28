@@ -18,6 +18,7 @@ local panel, refresh -- the Profit panel (createPanel) and its refresh, defined 
 
 local COLUMNS = {
   { key = "name",   title = "Recipe",    width = nil, justify = "LEFT" },
+  { key = "skill",  title = "Skill",     width = 88,  justify = "LEFT" },
   { key = "cost",   title = "Cost",      width = 60,  justify = "RIGHT" },
   { key = "sell",   title = "Sells for", width = 60,  justify = "RIGHT" },
   { key = "profit", title = "Profit",    width = 60,  justify = "RIGHT" },
@@ -30,6 +31,7 @@ local COLUMNS = {
 
 local SORT_VALUE = {
   name = function(r) return r.name end,
+  skill = function(r) return r.levels and (r.levels.learn or r.levels.yellow) end,
   stock = function(r) return r.stock end,
   cost = function(r) return r.cost end,
   sell = function(r) return r.sell end,
@@ -76,6 +78,25 @@ local function showRecipeTooltip(row)
     GameTooltip:AddLine(" ")
   else
     GameTooltip:AddLine(recipe.name, 1, 1, 1)
+  end
+  if recipe.unlearned then
+    GameTooltip:AddLine("Not learned yet - what it would make once you learn it.", 0.75, 0.45, 0.95, true)
+  end
+  local levels = recipe.levels
+  if levels then
+    local _, skill = professionInfo()
+    local H = ns.LEVEL_HEX
+    if levels.learn then
+      local short = recipe.unlearned and skill and skill < levels.learn
+      local where = levels.item and (" from " .. (ns.itemName(levels.item) or "its recipe item"))
+        or levels.fromTrainer and " from a trainer" or ""
+      GameTooltip:AddDoubleLine("Learned at" .. where, (short and RED or ("|cff" .. H.learn)) .. levels.learn .. "|r"
+        .. (short and (GREY .. " (you have " .. skill .. ")|r") or ""), 1, 1, 1, 1, 1, 1)
+    else
+      GameTooltip:AddDoubleLine("Learned at", GREY .. "unknown - open its trainer once|r", 1, 1, 1, 1, 1, 1)
+    end
+    GameTooltip:AddDoubleLine("Skill-up range", ("|cff%syellow %d|r  |cff%sgreen %d|r  |cff%sgrey %d|r"):format(
+      H.yellow, levels.yellow, H.green, levels.green, H.grey, levels.grey), 1, 1, 1, 1, 1, 1)
   end
   GameTooltip:AddLine("Profit breakdown", 1, 0.82, 0)
   for _, reagent in ipairs(recipe.reagents) do
@@ -175,6 +196,9 @@ local function showRecipeTooltip(row)
   GameTooltip:AddLine("Click to open this recipe.", 0.6, 0.6, 0.6)
   if recipe.recipeID then
     GameTooltip:AddLine("Right-click (or +) to add to the craft queue.", 0.6, 0.6, 0.6)
+    if recipe.unlearned then
+      GameTooltip:AddLine("Its reagents go on the shopping list; it crafts once you've learned it.", 0.6, 0.6, 0.6, true)
+    end
   end
   GameTooltip:Show()
 end -- defined with the tabs below
@@ -253,8 +277,10 @@ local function fillRow(row, recipe)
   row.recipe = recipe
   row.queueButton:SetShown(recipe.recipeID ~= nil)
   local c = row.cells
-  c.name:SetText(recipe.name .. (recipe.made > 1 and (GREY .. " x" .. recipe.made .. "|r") or ""))
+  c.name:SetText(recipe.name .. (recipe.made > 1 and (GREY .. " x" .. recipe.made .. "|r") or "")
+    .. (recipe.unlearned and (GREY .. " (unlearned)|r") or ""))
   c.name:SetTextColor(unpack(DIFFICULTY_COLORS[recipe.difficulty] or { 1, 1, 1 }))
+  c.skill:SetText(ns.levelsText(recipe.levels))
   if recipe.stock == nil then
     c.stock:SetText(GREY .. "-|r")
   else
@@ -318,9 +344,11 @@ local function priceMissing(recipe)
 end
 
 -- The best of selling it on the AH, disenchanting it and selling it to a
--- vendor: profit, margin.
+-- vendor: profit, margin. A bind-on-pickup item can't go on the AH, so its AH
+-- profit (if a stray price exists) never counts.
 local function bestProfit(recipe)
   local profit, margin = recipe.profit, recipe.margin
+  if isBoP(recipe.productID) then profit, margin = nil, nil end
   for _, other in ipairs({ recipe.shuffleProfit or false, recipe.vendorProfit or false }) do
     if other and (not profit or other > profit) then
       profit = other
@@ -331,6 +359,7 @@ local function bestProfit(recipe)
 end
 
 -- Table filters: never bind-on-pickup items unless they can be disenchanted
+-- or sold to a vendor
 -- (Scan AH still searches them - they can be reagents). Recipes missing a
 -- price show only with "Missing prices" ticked, whatever the other filters.
 -- With "Profitable only" ticked the rest need a profit above 0, the minimum
@@ -339,14 +368,15 @@ end
 -- and by the best of selling, disenchanting and vendoring. Unticked, the minimums
 -- are ignored.
 local function passesFilters(recipe)
-  if isBoP(recipe.productID) and not recipe.deValue then return false end
+  if ns.recipeFilter() == "unlearned" and not recipe.unlearned then return false end
+  if isBoP(recipe.productID) and not recipe.deValue and not recipe.vendorProfit then return false end
   if priceMissing(recipe) then return not db.hideIncomplete end
   -- Not listed: "Not listed" ticked shows it whatever its last known price says.
   if recipe.notListed and not db.hideUnlisted then return true end
   if not db.profitableOnly then return true end
   local minProfit, minMargin = db.minProfit, db.minMargin
   local profit, margin = bestProfit(recipe)
-  if profit <= 0 then return false end
+  if not profit or profit <= 0 then return false end
   local profitOK = not minProfit or profit >= minProfit
   local marginOK = not minMargin or (margin ~= nil and margin * 100 >= minMargin)
   if minProfit and minMargin and db.minAny then return profitOK or marginOK end
@@ -358,11 +388,12 @@ function refresh()
   local prof, rank, maxRank = professionInfo()
   panel.title:SetText((prof or "Profession") .. " Profit" .. (rank and (GREY .. "  (" .. rank .. "/" .. maxRank .. ")|r") or ""))
 
-  local recipes = readRecipes()
+  local recipes = readRecipes(ns.recipeFilter() ~= "learned")
   log("refresh", prof, #recipes, "recipes")
   local shown = {}
   for _, recipe in ipairs(recipes) do
     evaluate(recipe)
+    recipe.levels = ns.skillLevels(recipe)
     -- unlisted: none on the AH now. notListed: that, with a last known
     -- price to go by (no price at all is "Missing prices" instead).
     recipe.unlisted = ns.notListed(recipe)
@@ -373,11 +404,16 @@ function refresh()
   panel.shown = shown
   local byProduct = {}
   for _, recipe in ipairs(recipes) do
-    if recipe.productID then byProduct[recipe.productID] = recipe end
+    -- Only learned recipes can craft reagents for the queue.
+    if recipe.productID and not recipe.unlearned then byProduct[recipe.productID] = recipe end
   end
   panel.byProduct = ns.withKnown(byProduct)
 
   local content = panel.content
+  -- After moving to another window (Daylight UI's), the scroll frame can report
+  -- 0 width until layout settles, leaving every row 0 px wide: re-measure here.
+  local sw = panel.scroll and panel.scroll:GetWidth()
+  if sw and sw > 1 then content:SetWidth(sw) end
   content:SetHeight(math.max(#shown * ROW_HEIGHT, 1))
   for i, recipe in ipairs(shown) do
     panel.rows[i] = panel.rows[i] or createRow(content, i)
@@ -388,15 +424,17 @@ function refresh()
     panel.rows[i].recipe = nil
   end
 
-  local profitable = 0
+  local profitable, unlearned = 0, 0
   for _, recipe in ipairs(recipes) do
     if recipe.profit and recipe.profit > 0 then profitable = profitable + 1 end
+    if recipe.unlearned then unlearned = unlearned + 1 end
   end
   -- Keep the reagent panel's Add to Queue preview current.
   if ns.popup and ns.popup:IsShown() and not ns.popup.recipe then ns.showBatch() end -- prices may have changed
   local shownText = #shown < #recipes and (", %d shown"):format(#shown) or ""
-  panel.summary:SetText(("%d recipes, %d profitable%s.\n%sgrey|r old price  %sblue|r not listed  %s*|r missing price")
-    :format(#recipes, profitable, shownText, GREY, BLUE, RED))
+  local unlearnedText = unlearned > 0 and (" (%d unlearned)"):format(unlearned) or ""
+  panel.summary:SetText(("%d recipes%s, %d profitable%s.\n%sgrey|r old price  %sblue|r not listed  %s*|r missing price")
+    :format(#recipes, unlearnedText, profitable, shownText, GREY, BLUE, RED))
 
   for _, header in ipairs(panel.headers) do
     local arrow = ""
@@ -411,13 +449,38 @@ function refresh()
   panel.deScanButton:SetShown(enchanting)
   updateScanButton()
 end
+
+-- Report a refresh error in chat (once per message) instead of failing silently.
+do
+  local refreshBody, reported = refresh, {}
+  refresh = function(...)
+    local ok, err = xpcall(refreshBody, function(e) return tostring(e) .. "\n" .. (debugstack and debugstack(2, 6, 0) or "") end, ...)
+    if not ok then
+      local first = tostring(err):match("^[^\n]*")
+      if not reported[first] then
+        reported[first] = true
+        print("|cffff6666ProfessionProfit refresh error:|r " .. tostring(err))
+      end
+      if ns.log then ns.log("refresh error:", err) end
+      if ProfessionProfitDB then ProfessionProfitDB.lastRefreshError = tostring(err) end
+    end
+  end
+end
 ns.refresh = refresh
 
-local refreshPending
+-- Bursts of events (bags, item info, profession updates) are merged into one
+-- refresh, at most about once a second.
+local refreshPending, lastRefresh = nil, 0
+local MIN_REFRESH_GAP = 1
 local function refreshSoon()
   if refreshPending or not panel or not panel:IsVisible() then return end
   refreshPending = true
-  C_Timer.After(0.2, function() refreshPending = nil; refresh() end)
+  local wait = math.max(0.2, MIN_REFRESH_GAP - (GetTime() - lastRefresh))
+  C_Timer.After(wait, function()
+    refreshPending = nil
+    lastRefresh = GetTime()
+    refresh()
+  end)
 end
 ns.refreshSoon = refreshSoon
 
@@ -536,6 +599,39 @@ local function createPanel(host)
     GameTooltip:Show()
   end)
   showMissing:SetScript("OnLeave", GameTooltip_Hide)
+
+  -- Learned / unlearned filter: a button that cycles All -> Learned -> Unlearned.
+  local FILTERS = { { nil, "All recipes" }, { "learned", "Learned only" }, { "unlearned", "Unlearned only" } }
+  local function filterIndex()
+    local current = ns.recipeFilter()
+    for i, f in ipairs(FILTERS) do if f[1] == current then return i end end
+    return 1
+  end
+  local learnFilter = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+  learnFilter:SetSize(96, 20)
+  learnFilter:SetPoint("RIGHT", showMissing, "LEFT", -10, 0)
+  learnFilter:SetText(FILTERS[filterIndex()][2])
+  learnFilter:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  learnFilter:SetScript("OnClick", function(self, button)
+    local step = button == "RightButton" and #FILTERS - 1 or 1
+    db.recipeFilter = FILTERS[(filterIndex() - 1 + step) % #FILTERS + 1][1]
+    self:SetText(FILTERS[filterIndex()][2])
+    refresh()
+    self:GetScript("OnEnter")(self) -- tooltip follows the switch
+  end)
+  learnFilter:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+    GameTooltip:AddLine("Learned / unlearned recipes")
+    local current = ns.recipeFilter()
+    for _, f in ipairs(FILTERS) do
+      local on = f[1] == current
+      GameTooltip:AddLine((on and "> " or "   ") .. f[2], on and 1 or 0.6, on and 0.82 or 0.6, on and 0 or 0.6)
+    end
+    GameTooltip:AddLine("Unlearned recipes (purple, marked \"unlearned\") are priced like the rest, to see which are worth learning. Queue them to buy their reagents; they craft once learned.", 1, 1, 1, true)
+    GameTooltip:AddLine("Click for the next, right-click for the previous. Scan AH skips unlearned recipes' items on Learned only.", 0.7, 0.7, 0.7, true)
+    GameTooltip:Show()
+  end)
+  learnFilter:SetScript("OnLeave", GameTooltip_Hide)
 
   -- Second row, right-aligned under Scan AH:
   -- [x] Profitable only  Min [ ]g [ ]s [ ]c  [ ]%   (empty = no limit)
@@ -721,6 +817,7 @@ local function createPanel(host)
   panel.content = CreateFrame("Frame", nil, scroll)
   panel.content:SetSize(1, 1)
   scroll:SetScrollChild(panel.content)
+  panel.scroll = scroll
   scroll:SetScript("OnSizeChanged", function(self, width) panel.content:SetWidth(width) end)
   panel.rows = {}
 
@@ -844,9 +941,10 @@ local function createPanel(host)
   panel:SetScript("OnShow", function()
     raiseAbove(panel.host)
     queueBar:Show()
-    panel.content:SetWidth(scroll:GetWidth())
+    if scroll:GetWidth() > 1 then panel.content:SetWidth(scroll:GetWidth()) end
     expandAll()
     refresh()
+    C_Timer.After(0.05, refresh) -- again once a just-moved window has laid out
   end)
   -- Hooks OnShow / OnHide, so after the scripts above are set. A problem
   -- with the (secure) Disenchant button must never cost the whole tab.

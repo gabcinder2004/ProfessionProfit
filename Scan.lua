@@ -114,7 +114,7 @@ local function startScan(retries)
   end
   local prof = professionName() or "?"
   expandAll()
-  local recipes = readRecipes()
+  local recipes = readRecipes(ns.recipeFilter() ~= "learned")
 
   -- Item names load asynchronously and searches go by name; wait briefly.
   local unnamed = 0

@@ -20,6 +20,8 @@
 #@end-non-debug@
 
 Core.lua
+SkillLevels.lua
+Levels.lua
 Recipes.lua
 Known.lua
 Queue.lua

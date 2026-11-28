@@ -122,7 +122,9 @@ local function queueRowTooltip(row)
     GameTooltip:AddDoubleLine("Crafted by", ns.crafterName(entry.crafter), 0.8, 0.8, 0.8, 1, 1, 1)
     GameTooltip:AddLine("Craft it on that character and mail it here. Its reagents are on this shopping list.", 0.6, 0.6, 0.6, true)
   end
-  if inOpenProfession(entry) then
+  if inOpenProfession(entry) and ns.recipeUnlearned(entry.recipeID) then
+    GameTooltip:AddLine("Not learned yet: learn it to craft it. Its reagents are on the shopping list.", 0.75, 0.45, 0.95, true)
+  elseif inOpenProfession(entry) then
     GameTooltip:AddDoubleLine("Can craft now", craftableNow(entry), 0.8, 0.8, 0.8, 1, 1, 1)
   end
   GameTooltip:AddLine(" ")
@@ -253,6 +255,9 @@ updateQueueWindow = function()
     elseif not inOpenProfession(entry) then
       row.name:SetTextColor(0.55, 0.55, 0.55)
       text = text .. " |cff808080(" .. (ns.crafterLabel(entry) or "other profession") .. ")|r"
+    elseif ns.recipeUnlearned(entry.recipeID) then
+      row.name:SetTextColor(0.75, 0.45, 0.95)
+      text = text .. " |cffa0a0a0(not learned)|r"
     elseif n >= entry.count then
       row.name:SetTextColor(0.25, 1, 0.25)
     elseif n > 0 then
@@ -349,7 +354,7 @@ local function placeQueueWindow()
   if pos then
     queueWin:SetPoint(pos[1], UIParent, pos[1], pos[2], pos[3])
   else
-    local host = hostFrame()
+    local host = (ns.visibleHost and ns.visibleHost()) or hostFrame()
     if host then
       -- Leave room for Forever's profession buttons on the window's right edge.
       queueWin:SetPoint("TOPLEFT", host, "TOPRIGHT", 48, 0)

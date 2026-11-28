@@ -40,10 +40,18 @@ ns.stopProcessing = stopProcessing
 
 local function nothingCraftableReason(queue)
   if #queue == 0 then return "Craft queue finished." end
-  local here = 0
-  for _, e in ipairs(queue) do if inOpenProfession(e) then here = here + 1 end end
+  local here, unlearned = 0, 0
+  for _, e in ipairs(queue) do
+    if inOpenProfession(e) then
+      here = here + 1
+      if ns.recipeUnlearned(e.recipeID) then unlearned = unlearned + 1 end
+    end
+  end
   if here == 0 then
     return ("Nothing left for this profession. Still queued: %s."):format(queue[1].prof or "another profession")
+  end
+  if unlearned == here then
+    return "Done for now - what's left isn't learned yet (learn it to craft it; its mats are on the shopping list)."
   end
   return "Done for now - what's left needs reagents (see Missing in the queue window)."
 end
