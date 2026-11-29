@@ -13,14 +13,87 @@ local built = false
 ns.built = built
 local lastError
 
--- Plain buttons styled like the rest of this UI. Blizzard's tab templates
+-- Flat tabs in the Profit tab's style (Style.lua). Blizzard's tab templates
 -- differ between clients and can fail silently, so don't depend on them.
-local function createTab(host, text)
-  local tab = CreateFrame("Button", nil, host, "UIPanelButtonTemplate")
-  tab:SetSize(100, 24)
+-- Recipes and Profit sit in one segmented bar (like All / Learned / Not
+-- learned); the selected one is the disabled one (selectTab). Queue opens a
+-- window of its own, so it's a separate button on the right. SetText("Queue
+-- (3)") shows the count as a badge.
+local S = ns.S
+local TAB_H, BAR_PAD, BAR_GAP, TAB_PAD = 26, 3, 2, 16
+
+local function styleTab(tab)
+  local C = S.C
+  if tab.standalone then
+    S.boxColors(tab, C.raised, C.raisedBorder)
+    S.textColor(tab.label, C.text)
+  elseif not tab:IsEnabled() then
+    S.boxColors(tab, C.raised2, C.raised2Border)
+    S.textColor(tab.label, C.text)
+  else
+    S.boxColors(tab, nil, nil)
+    S.textColor(tab.label, C.text2)
+  end
+end
+
+-- The bar behind Recipes and Profit, sized to them.
+local function layoutBar()
+  local bar = tabs.bar
+  if not (bar and tabs[1] and tabs[2]) then return end
+  bar:SetWidth(BAR_PAD * 2 + BAR_GAP + tabs[1]:GetWidth() + tabs[2]:GetWidth())
+end
+
+local function createTab(host, text, standalone)
+  local C = S.C
+  local tab = CreateFrame("Button", nil, host)
+  tab.standalone = standalone
+  tab:SetHeight(standalone and TAB_H + BAR_PAD * 2 or TAB_H)
+  local radius = standalone and 8 or 6
+  S.box(tab, radius)
+  local hl = S.shape(tab, radius, { 1, 1, 1, 0.05 }, "HIGHLIGHT")
+  hl:SetAllPoints()
+  tab.label = S.text(tab, 11, "medium", C.text2, "OVERLAY", "CENTER")
+  tab.badge = S.badge(tab, C.accent, C.onAccent)
+  tab.badge:SetPoint("LEFT", tab.label, "RIGHT", 6, 0)
+  tab.SetText = function(self, t)
+    t = tostring(t or "")
+    local base, n = t:match("^(.-)%s*%((%d+)%)$")
+    self.label:SetText(base or t)
+    self.badge:SetCount(tonumber(n))
+    -- Label (and badge) centred, TAB_PAD either side.
+    local extra = self.badge:IsShown() and (self.badge:GetWidth() + 6) or 0
+    local w = S.textWidth(self.label) + extra
+    self.label:ClearAllPoints()
+    self.label:SetPoint("CENTER", -extra / 2, 0)
+    self:SetWidth(math.max(math.floor(w + TAB_PAD * 2 + 0.5), 72))
+    layoutBar()
+  end
+  tab:HookScript("OnEnable", styleTab)
+  tab:HookScript("OnDisable", styleTab)
+  if tab.SetMotionScriptsWhileDisabled then tab:SetMotionScriptsWhileDisabled(true) end
   tab:SetText(text)
   tab:SetFrameLevel(host:GetFrameLevel() + 45)
+  styleTab(tab)
   return tab
+end
+
+-- Where the tabs go on a host window: the bar (Recipes, Profit) under its
+-- bottom-left corner, Queue under its bottom-right.
+local function placeTabs(host)
+  local bar = tabs.bar
+  bar:SetParent(host)
+  bar:SetFrameLevel(host:GetFrameLevel() + 44)
+  bar:ClearAllPoints()
+  bar:SetPoint("TOPLEFT", host, "BOTTOMLEFT", 16, -6)
+  for i, tab in ipairs(tabs) do
+    tab:SetParent(i == 3 and host or bar)
+    tab:SetFrameLevel(host:GetFrameLevel() + 45)
+    tab:ClearAllPoints()
+  end
+  tabs[1]:SetPoint("LEFT", bar, "LEFT", BAR_PAD, 0)
+  tabs[2]:SetPoint("LEFT", tabs[1], "RIGHT", BAR_GAP, 0)
+  if tabs[3] then tabs[3]:SetPoint("TOPRIGHT", host, "BOTTOMRIGHT", -16, -6) end
+  layoutBar()
 end
 
 local function selectTab(id)
@@ -40,22 +113,17 @@ local function attachTo(host)
   if not ns.panel or not host or ns.panel.host == host then return end
   log("attaching to", host)
   ns.panel.host = host
+  -- Hidden while it moves, shown again once it's anchored to the new window:
+  -- its OnShow then sees where it really is, and only raises and refreshes
+  -- it if the player can see it (not on the game's window Daylight UI parks
+  -- off screen, which it lands on whenever Daylight's window hides).
+  local shown = ns.panel:IsShown()
+  ns.panel:Hide()
   ns.panel:SetParent(host)
   ns.panel:ClearAllPoints()
   ns.panel:SetAllPoints(host)
-  for i, tab in ipairs(tabs) do
-    tab:SetParent(host)
-    tab:SetFrameLevel(host:GetFrameLevel() + 45)
-    tab:ClearAllPoints()
-    if i == 1 then
-      tab:SetPoint("TOPLEFT", host, "BOTTOMLEFT", 16, -2)
-    else
-      tab:SetPoint("LEFT", tabs[i - 1], "RIGHT", 4, 0)
-    end
-  end
-  if ns.panel:IsShown() then raiseAbove(host) end
-  -- Re-measure and redraw once the new window has laid out.
-  C_Timer.After(0.05, function() if ns.refresh then ns.refresh() end end)
+  placeTabs(host)
+  if shown then ns.panel:Show() end
 end
 
 -- The overview page (no profession picked) has no recipes to price: hide
@@ -78,6 +146,7 @@ local function updateTabsForOverview()
       professionInfo(true) or "none", "| shown:", table.concat(shown, ", "))
     tabs[1]:SetShown(not overview)
     tabs[2]:SetShown(not overview)
+    tabs.bar:SetShown(not overview)
     if overview and ns.panel and ns.panel:IsShown() then selectTab(1) end
   end)
 end
@@ -92,9 +161,9 @@ local function hookDaylight()
   if daylightHooked or not d then return end
   daylightHooked = true
   log("Daylight UI profession window found:", d)
+  -- No refresh here: the panel's own OnShow refreshes it when it can be seen.
   d:HookScript("OnShow", function()
     attachTo(d)
-    refreshSoon()
     updateTabsForOverview()
     C_Timer.After(0.3, syncQueueWindow)
   end)
@@ -115,7 +184,6 @@ local function hookBase()
     log("host OnShow")
     hookDaylight()
     attachTo(ns.visibleHost())
-    refreshSoon()
     updateTabsForOverview()
     C_Timer.After(0.3, syncQueueWindow)
   end)
@@ -138,12 +206,14 @@ local function buildUI()
   ns.built = built
   log("building UI on", host)
   createPanel(host)
-  tabs[1] = createTab(host, "Recipes")
-  tabs[2] = createTab(host, "Profit")
-  tabs[1]:SetPoint("TOPLEFT", host, "BOTTOMLEFT", 16, -2)
-  tabs[2]:SetPoint("LEFT", tabs[1], "RIGHT", 4, 0)
-  tabs[3] = createTab(host, "Queue")
-  tabs[3]:SetPoint("TOPRIGHT", host, "BOTTOMRIGHT", -16, -2)
+  local bar = CreateFrame("Frame", nil, host)
+  bar:SetHeight(TAB_H + BAR_PAD * 2)
+  S.box(bar, 8, S.C.raised, S.C.raisedBorder)
+  tabs.bar = bar
+  tabs[1] = createTab(bar, "Recipes")
+  tabs[2] = createTab(bar, "Profit")
+  tabs[3] = createTab(host, "Queue", true)
+  placeTabs(host)
   tabs[1]:SetScript("OnClick", function() selectTab(1) end)
   tabs[2]:SetScript("OnClick", function() selectTab(2) end)
   tabs[3]:SetScript("OnClick", toggleQueueWindow)

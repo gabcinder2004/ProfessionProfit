@@ -608,3 +608,27 @@ local function queueProfitable()
   if refresh then refresh() end
 end
 ns.queueProfitable = queueProfitable
+
+-- Queue crafts of one recipe straight away (the Profit tab's details panel),
+-- crafting the reagents you've chosen before or the craft-or-buy rule picks,
+-- and disenchanting what it makes when that pays better than selling (as the
+-- + view ticks it). Returns true, or false and why.
+local function queueRecipe(recipe, crafts)
+  if not recipe.recipeID then return false, "Queueing needs the Professions (K) window." end
+  if not crafts or crafts < 1 then return false, "Nothing to queue." end
+  local step = { recipe = recipe, crafts = crafts,
+    de = recipe.shuffleProfit ~= nil and (not recipe.profit or recipe.shuffleProfit > recipe.profit) or nil }
+  local merged, mains = mergeTrees({ step })
+  local chosen = {}
+  for _, sub in ipairs(chosenSubs(applyChoices(recommend(merged, mains)))) do chosen[sub.recipeID] = sub end
+  step.subs = {}
+  for id in pairs(step.tree) do
+    if chosen[id] then step.subs[#step.subs + 1] = chosen[id] end
+  end
+  local done, failed = queueOrdered({ step })
+  log("queue one:", recipe.name, crafts, #done > 0)
+  if refresh then refresh() end
+  if #done == 0 then return false, "Not queued: " .. (failed[1] or recipe.name) end
+  return true
+end
+ns.queueRecipe = queueRecipe

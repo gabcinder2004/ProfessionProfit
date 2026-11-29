@@ -10,16 +10,24 @@ with TSM itself.
 
 ## Features
 
-- **Profit table**: every learned recipe with reagent cost, AH sale price, profit (after the 5% AH cut) and margin. Sort by
-  any column and hover a row for the full breakdown.
-- **Price source**: the cog at the Profit tab's bottom left picks where prices come from: Auctionator, or TSM's Min
-  Buyout, Market Value, Recent Value or Region Market Avg. ProfessionProfit stores no prices of its own.
+- **Profit table**: every recipe with reagent cost, AH sale price, profit (after the 5% AH cut) and margin, in a
+  dark layout of its own (a soft glow in the profession's colour behind the header). Recipe names take their
+  skill-up colour (orange, yellow, green, grey); recipes you haven't learned are in italics. Sort by any column and hover a row for the full breakdown.
+- **Details panel**: click a recipe for its profit and margin, where the sale price goes (reagents, AH cut,
+  profit), the vendor price, stock, how many are queued, the price's age and its skill-up range against your
+  skill, and queue any number of it. Double-click a row (or the panel's open button) to open the recipe.
+- **Price source**: the settings button in the Profit tab's header picks where prices come from: Auctionator, or
+  TSM's Min Buyout, Market Value, Recent Value or Region Market Avg. ProfessionProfit stores no prices of its own.
 - **Scan AH**: with the auction house open, searches every reagent and crafted item in Auctionator (it updates
   Auctionator's prices, not TSM's).
-- **Filters**: Profitable only, a minimum profit (g/s/c) and margin (%), Missing prices, Not listed. Bind-on-pickup
-  items are hidden.
-- **Not listed**: items with none on the AH show their last known price in blue, plus break-even and suggested
-  listing prices.
+- **Filters**: All / Learned / Not learned, and the Profitable and Skill-ups chips on the toolbar; under
+  Filters, whether to show recipes with no AH price, items not listed right now and other specializations'
+  recipes, plus a minimum profit (g/s) and margin (%). Bind-on-pickup items are hidden.
+- **Specializations**: recipes that need a specialization (Armorsmith, Weaponsmith and its masters, Dragonscale /
+  Elemental / Tribal Leatherworking, Gnomish / Goblin Engineering) carry a small badge after their name (A, W, Ax,
+  Hm, Sw, D, E, T, Gn, Gb), red if you don't have it, and the search finds them by it ("armorsmith").
+- **Not listed**: items with none on the AH show a blue dot before their last known price, plus break-even and
+  suggested listing prices on hover. A clock marks a price over a week old.
 - **Craft queue**: add recipes with a quantity or top up to a restock target. The reagent window shows whether
   crafting a reagent saves or loses money compared to buying it. Reagents made by your other professions or other
   characters count too, once you've opened that profession on that character. Crafts for another character are
@@ -48,7 +56,7 @@ with TSM itself.
   for disenchanting with its projected profit. The Disenchant button on the Profit tab (or its key binding)
   disenchants the next one in your bags. A pop-up shows each disenchant's realized profit next to the projection,
   and the queue window adds them up.
-- **Disenchant Scan** (enchanters): with Enchanting open and the auction house open, a button on the Profit tab
+- **Disenchant Scan** (enchanters): with Enchanting open and the auction house open, a button in the Profit tab's footer
   searches the enchanting materials for current prices, then every uncommon or better weapon and armor listed,
   and shows the ones worth more disenchanted (materials at AH prices after the cut) than their cheapest buyout.
   Click one to buy it: it goes to the top of the buy list and the planner shows its listings.
@@ -86,4 +94,7 @@ so in chat. Type `/pp bug`, add what you were doing, copy the report (Ctrl+A, Ct
 ## Licence
 
 GPL-3.0. See [LICENSE](LICENSE). Uses [LibCraftProfit-1.0](https://github.com/TLWoodJr/LibCraftProfit-1.0),
-LibStub and CallbackHandler-1.0.
+LibStub and CallbackHandler-1.0. The Profit tab uses [Source Sans 3](https://github.com/adobe-fonts/source-sans); Media also holds
+[Carlito](https://github.com/googlefonts/carlito) and [Inter](https://rsms.me/inter/) for a font picker that's off for now.
+All three are under the SIL Open Font License 1.1 (see [Media/Carlito-OFL.txt](Media/Carlito-OFL.txt), [Media/SourceSans3-OFL.txt](Media/SourceSans3-OFL.txt)
+and [Media/Inter-OFL.txt](Media/Inter-OFL.txt)); its icons and shapes are made by `Tools/make-media.py`.

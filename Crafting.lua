@@ -271,9 +271,11 @@ local function onCraftSucceeded(spellID)
     end
   end
   -- Bags update a moment after the cast; recount then.
+  -- Merged with the next crafts' (a batch is one refresh a second, not one
+  -- per craft).
   C_Timer.After(0.3, function()
     if ns.updateQueueWindow then ns.updateQueueWindow() end
-    if refresh then refresh() end
+    if ns.refreshSoon then ns.refreshSoon() end
   end)
   -- Time queue crafts only; any other spell breaks the chain of repeats.
   if counted or isReagentCraft then noteCraftTime(spellID) else lastCraft = nil end

@@ -20,13 +20,17 @@
 #@end-non-debug@
 
 Core.lua
+Style.lua
 SkillLevels.lua
 Levels.lua
+Specializations.lua
 Recipes.lua
 Known.lua
 Queue.lua
 Scan.lua
 ProfitTable.lua
+Inspector.lua
+ProfitPanel.lua
 ReagentWindow.lua
 Crafting.lua
 QueueWindow.lua

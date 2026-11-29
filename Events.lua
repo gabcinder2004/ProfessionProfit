@@ -24,11 +24,27 @@ for _, event in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "TRADE_SKILL_SHOW", "TR
   pcall(frame.RegisterEvent, frame, event)
 end
 
+-- Only crafts matter to the spell cast handlers, but every spell you cast
+-- fires these events (a stream of them in combat), and the handlers do real
+-- work (the craft queue, the Profit table). So: the queue's current craft,
+-- or (out of combat - nothing is crafted in combat) a recipe of the open
+-- profession; everything else is ignored.
+local function isCraftSpell(spellID)
+  if issecretvalue and issecretvalue(spellID) then return false end
+  if type(spellID) ~= "number" then return false end
+  if ns.crafting and ns.crafting.recipeID == spellID then return true end
+  if InCombatLockdown() then return false end
+  if not isModern() then return true end -- classic: matched by spell name later
+  local ok, info = pcall(C_TradeSkillUI.GetRecipeInfo, spellID)
+  return ok and type(info) == "table"
+end
+
 frame:SetScript("OnEvent", function(_, event, arg, ...)
   if event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_START"
       or event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_FAILED" then
     if arg ~= "player" or not db then return end
     local spellID = select(2, ...)
+    if not isCraftSpell(spellID) then return end
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
       craftToast(spellID, onCraftSucceeded(spellID))
     elseif event == "UNIT_SPELLCAST_START" then onCraftStarted(spellID)

@@ -245,6 +245,18 @@ ns.logEnvironment = logEnvironment
 -- profession, learned or not, saved to ProfessionProfitDB.recipeDump[profession]
 -- (on disk after /reload) - to see what the client knows about unlearned
 -- recipes before building on it. Counts go to chat.
+-- It also keeps whatever might tell a recipe's requirements (a specialization,
+-- for Forever's own recipes that Specializations.lua doesn't know): the
+-- client's requirement list and source text, why it's disabled, and the
+-- recipe info's field names - none of it relied on.
+
+-- fn(...)'s first result, nil if the client doesn't have fn or it errors.
+local function tryCall(fn, ...)
+  if type(fn) ~= "function" then return nil end
+  local ok, result = pcall(fn, ...)
+  if ok then return result end
+end
+
 local function dumpRecipes()
   if not isModern() then msg("/pp dump needs the Professions (K) window.") return end
   local ok, ids = pcall(C_TradeSkillUI.GetAllRecipeIDs)
@@ -255,8 +267,14 @@ local function dumpRecipes()
   local prof = professionInfo(true) or "?"
   local dump = { time = time(), profession = prof, recipes = {} }
   local learned, unlearned, withSchematic, withOutput, lines = 0, 0, 0, 0, {}
+  local withRequirements = 0
   for _, id in ipairs(ids) do
     local info = C_TradeSkillUI.GetRecipeInfo(id)
+    if info and not dump.infoKeys then
+      dump.infoKeys = {}
+      for key in pairs(info) do dump.infoKeys[#dump.infoKeys + 1] = tostring(key) end
+      table.sort(dump.infoKeys)
+    end
     local okLine, lineID, lineName, parentID, parentName = pcall(C_TradeSkillUI.GetTradeSkillLineForRecipe or error, id)
     local okS, schematic = pcall(C_TradeSkillUI.GetRecipeSchematic, id, false)
     local row = {
@@ -266,7 +284,15 @@ local function dumpRecipes()
       difficulty = info and info.relativeDifficulty, maxTrivial = info and info.maxTrivialLevel,
       enchant = info and info.isEnchantingRecipe or nil, gathering = info and info.isGatheringRecipe or nil,
       dummy = info and info.isDummyRecipe or nil,
+      disabled = info and info.disabled or nil, disabledReason = info and info.disabledReason or nil,
+      sourceText = tryCall(C_TradeSkillUI.GetRecipeSourceText, id),
+      spec = ns.recipeSpec and ns.recipeSpec(id) or nil, -- what Specializations.lua says, to compare
     }
+    local requirements = tryCall(C_TradeSkillUI.GetRecipeRequirements, id)
+    if type(requirements) == "table" and next(requirements) then
+      row.requirements = requirements
+      withRequirements = withRequirements + 1
+    end
     if okS and type(schematic) == "table" then
       withSchematic = withSchematic + 1
       row.output, row.made, row.madeMax = schematic.outputItemID, schematic.quantityMin, schematic.quantityMax
@@ -287,8 +313,8 @@ local function dumpRecipes()
   local parts = {}
   for key, n in pairs(lines) do parts[#parts + 1] = key .. ": " .. n end
   table.sort(parts)
-  msg(("Dumped %d recipe IDs for %s: %d learned, %d unlearned, %d with reagents, %d with a crafted item.")
-    :format(#ids, prof, learned, unlearned, withSchematic, withOutput))
+  msg(("Dumped %d recipe IDs for %s: %d learned, %d unlearned, %d with reagents, %d with a crafted item, %d with requirements.")
+    :format(#ids, prof, learned, unlearned, withSchematic, withOutput, withRequirements))
   msg("By skill line: " .. table.concat(parts, ", "))
   msg("Saved to disk on /reload (ProfessionProfitDB.recipeDump). Open each profession and /pp dump again to add it.")
   log("recipe dump", prof, #ids, "ids", learned, "learned", unlearned, "unlearned", table.concat(parts, ", "))

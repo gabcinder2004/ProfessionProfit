@@ -45,8 +45,15 @@ local function scanItems(recipes)
   return items
 end
 
+-- Something in progress ("Loading item info..."): the header's status line, blue dot.
 local function setStatus(text)
-  if ns.panel then ns.panel.status:SetText(text or "") end
+  local panel = ns.panel
+  if not panel then return end
+  if panel.setScanStatus then
+    panel.setScanStatus(ns.S.C.blue, text or "", "")
+  else
+    panel.status:SetText(text or "")
+  end
 end
 
 
@@ -93,20 +100,29 @@ local function markScanned(prof)
   db.lastScan[scanKey(prof)] = time()
 end
 
+-- The header's AH status: a dot (green: AH open or scanned in the last
+-- hour; amber: older prices; red: no price source), what the prices are and
+-- a hint.
 local function updateScanButton()
-  if not ns.panel then return end
-  ns.panel.scanButton:SetText("Scan AH")
+  local panel = ns.panel
+  if not panel then return end
+  local open = ahOpen() and true or false
+  panel.scanButton:SetText("Scan AH")
+  panel.scanButton:SetEnabled(open) -- its tooltip says to open the AH
   local prof = professionName()
   local last = prof and lastScanTime(prof)
-  local text
-  if last then
-    local mins = math.floor((time() - last) / 60)
-    text = "Last scan: " .. (mins < 1 and "just now" or mins < 120 and (mins .. " min ago") or date("%b %d %H:%M", last))
+  local source = API.ActiveSource()
+  local C = ns.S.C
+  local scanned = last and ("scanned " .. ns.agoText(last)) or "not scanned yet"
+  if not source then
+    panel.setScanStatus(C.neg, "No price source", "Install Auctionator or TSM")
+  elseif open then
+    panel.setScanStatus(C.pos, "Auction house open", last and ("Prices " .. scanned) or "Scan for fresh prices")
   else
-    text = "Not scanned yet."
+    local fresh = last and time() - last < 3600
+    panel.setScanStatus(fresh and C.pos or C.warn, source.name .. " prices " .. ns.S.DOT .. " " .. scanned,
+      "Open the auction house to scan")
   end
-  if not ahOpen() then text = text .. "  Open the auction house to scan." end
-  setStatus(GREY .. text .. "|r")
 end
 ns.updateScanButton = updateScanButton
 

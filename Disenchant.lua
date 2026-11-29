@@ -372,8 +372,16 @@ local function follow(btn, win, place)
   sync()
 end
 
+-- On the Profit tab: at the spot its header keeps for it (panel.deAnchor,
+-- right of the title and skill bar), else right of the title.
 local function attachDisenchantButton(panel)
-  follow(button, panel, function() placeAt(button, panel.title, "LEFT", "RIGHT", 10) end)
+  follow(button, panel, function()
+    if panel.deAnchor then
+      placeAt(button, panel.deAnchor, "LEFT", "LEFT", 0)
+    else
+      placeAt(button, panel.title, "LEFT", "RIGHT", 10)
+    end
+  end)
 end
 ns.attachDisenchantButton = attachDisenchantButton
 
