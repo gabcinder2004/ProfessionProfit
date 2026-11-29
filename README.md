@@ -21,11 +21,13 @@ with TSM itself.
 - **Scan AH**: with the auction house open, searches every reagent and crafted item in Auctionator (it updates
   Auctionator's prices, not TSM's).
 - **Filters**: All / Learned / Not learned, and the Profitable and Skill-ups chips on the toolbar; under
-  Filters, whether to show recipes with no AH price, items not listed right now and other specializations'
-  recipes, plus a minimum profit (g/s) and margin (%). Bind-on-pickup items are hidden.
+  Filters, whether to show recipes with no AH price and items not listed right now, which specialization's
+  recipes to show, and a minimum profit (g/s) and margin (%). Bind-on-pickup items are hidden.
 - **Specializations**: recipes that need a specialization (Armorsmith, Weaponsmith and its masters, Dragonscale /
   Elemental / Tribal Leatherworking, Gnomish / Goblin Engineering) carry a small badge after their name (A, W, Ax,
-  Hm, Sw, D, E, T, Gn, Gb), red if you don't have it, and the search finds them by it ("armorsmith").
+  Hm, Sw, D, E, T, Gn, Gb), red if you don't have it, and the search finds them by it ("armorsmith"). By default
+  the table shows your own specialization's recipes (detected from your character) with the general ones; the
+  Specialization section in Filters switches to All, or to any one specialization, until you log out or reload.
 - **Not listed**: items with none on the AH show a blue dot before their last known price, plus break-even and
   suggested listing prices on hover. A clock marks a price over a week old.
 - **Craft queue**: add recipes with a quantity or top up to a restock target. The reagent window shows whether

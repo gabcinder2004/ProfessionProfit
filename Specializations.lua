@@ -260,6 +260,19 @@ function ns.specLetter(spec)
   return s and s[3]
 end
 
+-- Each profession's specializations (by its English name, as the rest of the
+-- addon knows professions), in the order the filter menu lists them.
+local BY_PROFESSION = {
+  Blacksmithing = { 9788, 9787, 17041, 17040, 17039 },
+  Leatherworking = { 10656, 10658, 10660 },
+  Engineering = { 20219, 20222 },
+}
+function ns.professionSpecs(prof)
+  local list = {}
+  for i, spec in ipairs(prof and BY_PROFESSION[prof] or {}) do list[i] = spec end
+  return list
+end
+
 -- { [spec] = true / false } for every specialization: whether this character
 -- has it. nil when the client can't tell. One table, refilled on each call
 -- (once per Profit table refresh).

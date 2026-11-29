@@ -348,8 +348,6 @@ local function createRow(parent)
   -- Not listed: a blue dot before the price. Old price: a clock.
   row.dot = S.circle(row, 6, C.blue)
   row.clock = S.icon(row, "clock", 11, C.text3)
-  row.bar = S.rect(row, S.alpha(C.pos, 0.6), "ARTWORK")
-  row.bar:SetHeight(4)
 
   -- + : queue it (the reagent window, to choose what to craft).
   local plus = CreateFrame("Button", nil, row)
@@ -472,16 +470,11 @@ local function fillRow(row, recipe)
     S.textColor(c.sell, C.text3)
   end
 
-  -- Profit, with a small bar for its size against the biggest shown.
   if recipe.profit then
     local mark = recipe.missing > 0 and (H.neg .. "*|r") or recipe.incomplete and (H.text3 .. "*|r") or ""
     c.profit:SetText(S.money(recipe.profit) .. mark)
     local color = signColor(recipe.profit)
     S.textColor(c.profit, color)
-    local w = math.max(2, math.floor(math.abs(recipe.profit) / math.max(panel.maxProfit or 1, 1) * 24 + 0.5))
-    row.bar:SetWidth(math.min(w, 24))
-    S.tint(row.bar, S.alpha(color, 0.6))
-    markLeftOf(c.profit, row.bar, 6)
     if recipe.margin then
       c.margin:SetText(math.floor(math.abs(recipe.margin) * 100 + 0.5) .. "%")
       S.textColor(c.margin, color)
@@ -492,7 +485,6 @@ local function fillRow(row, recipe)
   else
     c.profit:SetText(S.DASH)
     S.textColor(c.profit, C.text3)
-    row.bar:Hide()
     c.margin:SetText(S.DASH)
     S.textColor(c.margin, C.text3)
   end
@@ -581,8 +573,9 @@ end
 -- (Scan AH still searches them - they can be reagents). Recipes missing a
 -- price show unless "Recipes with no AH price" is unticked, whatever the
 -- other filters say; "Items not listed right now" likewise for crafted items
--- nobody lists at the moment. Then the chips - Profitable (a profit above
--- 0), Skill-ups (orange, yellow or green), Hide other specs - and the
+-- nobody lists at the moment. The specialization filter (panel.specAllowed)
+-- hides recipes for other specializations. Then the chips - Profitable (a
+-- profit above 0), Skill-ups (orange, yellow or green) - and the
 -- minimum profit and margin from the Filters panel (both, or either with
 -- db.minAny), by the best of selling, disenchanting and vendoring, by last
 -- known prices where that's all there is. words: the search, as lower-case
@@ -592,7 +585,8 @@ local function passesFilters(recipe, words)
   local set = ns.recipeFilter()
   if set == "unlearned" and not recipe.unlearned then return false end
   if set == "learned" and recipe.unlearned then return false end
-  if db.hideOtherSpecs and recipe.specMissing then return false end
+  local allowed = panel.specAllowed
+  if allowed and recipe.spec and not allowed[recipe.spec] then return false end
   if db.skillUpsOnly and not SKILL_UP[recipe.diff] then return false end
   local canDisenchant = panel.showShuffle and recipe.deValue
   if isBoP(recipe.productID) and not canDisenchant and not recipe.vendorProfit then return false end
@@ -610,10 +604,39 @@ local function passesFilters(recipe, words)
   return profitOK and marginOK
 end
 
--- Filters in the Filters panel that are hiding something (its badge).
+-- The specialization filter. panel.specChoice: nil = this character's own
+-- (detected: the default), "all", or one specialization spell. Not saved:
+-- every session (and every character) starts with its own. Returns the set
+-- of specializations whose recipes show (recipes needing none always do), or
+-- nil for all of them - also when the character has none in this profession.
+local function specFilterSet()
+  local choice = panel.specChoice
+  if choice == "all" then return nil end
+  if type(choice) == "number" then return { [choice] = true } end
+  local owned, mine, any = panel.ownedSpecs, {}, false
+  if not owned then return nil end
+  for _, spec in ipairs(panel.profSpecs or {}) do
+    if owned[spec] then mine[spec], any = true, true end
+  end
+  return any and mine or nil
+end
+pt.specFilterSet = specFilterSet
+
+-- This character's specializations in the open profession, in list order.
+function pt.mySpecs()
+  local list = {}
+  for _, spec in ipairs(panel and panel.profSpecs or {}) do
+    if panel.ownedSpecs and panel.ownedSpecs[spec] then list[#list + 1] = spec end
+  end
+  return list
+end
+
+-- Filters in the Filters panel that are hiding something (its badge). Not
+-- the specialization filter's default (your own): only one picked by hand.
 local function activeFilterCount()
-  return (db.hideIncomplete and 1 or 0) + (db.hideUnlisted and 1 or 0) + (db.hideOtherSpecs and 1 or 0)
+  return (db.hideIncomplete and 1 or 0) + (db.hideUnlisted and 1 or 0)
     + (db.minProfit and 1 or 0) + (db.minMargin and 1 or 0)
+    + ((panel and type(panel.specChoice) == "number") and 1 or 0)
 end
 pt.activeFilterCount = activeFilterCount
 
@@ -756,18 +779,16 @@ end
 local function applyFilters(resetScroll)
   if not panel or not panel.recipes then return end
   local recipes, words = panel.recipes, panel.searchWords
-  local shown, profitable, maxProfit = {}, 0, 1
+  panel.specAllowed = specFilterSet()
+  local shown, profitable = {}, 0
   for _, recipe in ipairs(recipes) do
     if passesFilters(recipe, words) then
       shown[#shown + 1] = recipe
-      if recipe.profit then
-        if recipe.profit > 0 then profitable = profitable + 1 end
-        maxProfit = math.max(maxProfit, math.abs(recipe.profit))
-      end
+      if recipe.profit and recipe.profit > 0 then profitable = profitable + 1 end
     end
   end
   sortRecipes(shown)
-  panel.shown, panel.maxProfit, panel.profitableShown = shown, maxProfit, profitable
+  panel.shown, panel.profitableShown = shown, profitable
   if resetScroll then panel.offset = 0 end
   renderRows(true)
   if panel.onFiltered then panel.onFiltered(#shown, #recipes, profitable) end
@@ -809,6 +830,25 @@ local function refreshBody()
   local itemName = ns.itemName
   local enchanting = false
   local specs = ownedSpecs() -- this character's specializations, nil: can't tell
+  local mine = nil
+  if specs then
+    mine = {}
+    for spec, has in pairs(specs) do if has then mine[spec] = true end end
+  end
+  panel.ownedSpecs = mine
+  -- The open profession's specializations (all of them, even with only
+  -- learned recipes listed), else the ones its recipes need.
+  local profSpecs = ns.professionSpecs(prof)
+  if #profSpecs == 0 then
+    local seen = {}
+    for _, recipe in ipairs(recipes) do
+      if recipe.spec and not seen[recipe.spec] then
+        seen[recipe.spec] = true
+        profSpecs[#profSpecs + 1] = recipe.spec
+      end
+    end
+  end
+  panel.profSpecs = profSpecs
   for _, recipe in ipairs(recipes) do
     -- An unlearned recipe needing a specialization this character lacks
     -- (learning or dropping one changes it: checked on every refresh).

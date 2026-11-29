@@ -12,6 +12,7 @@ local db
 ns.onInit(function(saved)
   db = saved
   saved.hazeScan = nil -- left by a removed diagnostic
+  saved.hideOtherSpecs = nil -- now the specialization filter (not saved)
 end)
 
 local HEADER_H, TOOLBAR_H, THEAD_H, FOOTER_H = 58, 46, 30, 48
@@ -318,7 +319,7 @@ local function createPanel(host)
   -- A title, two sections (what to show, minimums) and a footer, PAD in
   -- from the edges.
   local POP_W, ROW, PAD = 304, 34, 16
-  local filters = pt.createPopover(filterButton, POP_W, 318)
+  local filters = pt.createPopover(filterButton, POP_W, 292)
   filters.keepActive = function() return pt.activeFilterCount() > 0 end
   filterButton:SetScript("OnClick", function() pt.togglePopover(filters) end)
 
@@ -353,35 +354,72 @@ local function createPanel(host)
       { "Crafted items nobody has listed on the AH today (by today's Scan AH; a blue dot before the price). Ticked: shown whatever the other filters say, since you could list them at your own price.", 1 },
       { "Hover a recipe for its break-even listing price.", 0.7 },
     }),
-    includeBox(-108, "Other specializations' recipes", "hideOtherSpecs", {
-      { "Recipes needing a specialization you don't have (a red letter after the name), e.g. Weaponsmith recipes for an Armorsmith. Unticked: hidden.", 1 },
-      { "Forever's own new recipes aren't covered.", 0.7 },
-    }),
   }
 
   local sep = S.hline(filters, "ARTWORK")
-  sep:SetPoint("TOPLEFT", 1, -144)
-  sep:SetPoint("TOPRIGHT", -1, -144)
+  sep:SetPoint("TOPLEFT", 1, -118)
+  sep:SetPoint("TOPRIGHT", -1, -118)
+
+  -- Specialization (professions that have them): yours by default, found on
+  -- the character; All; or one of them (a chip). Not saved: every session and
+  -- character starts with its own (ProfitTable's specFilterSet).
+  local specTitle = S.caption(filters, "Specialization")
+  local specFound = S.text(filters, 10, "medium", C.text3, "OVERLAY", "RIGHT")
+  local syncSpec -- below
+  local specSets = S.segmented(filters, { { "mine", "Mine" }, { "all", "All" } }, function(v)
+    panel.specChoice = v == "all" and "all" or nil
+    syncSpec()
+    pt.refilter(true)
+  end)
+  S.tooltip(specSets, function()
+    local prof = professionInfo() or "crafter"
+    GameTooltip:AddLine("Specialization")
+    GameTooltip:AddLine(("Recipes any %s can make always show. Mine: plus those for your specialization. All: every specialization's. A chip: just that one's."):format(prof:lower()), 1, 1, 1, true)
+    GameTooltip:AddLine("A pick lasts until you log out or reload.", 0.7, 0.7, 0.7, true)
+  end, "ANCHOR_RIGHT")
+  local specChips = {} -- [spec spell] = chip, made as professions need them
+  local function chipFor(spec)
+    local chip = specChips[spec]
+    if chip then return chip end
+    chip = S.chip(filters, ns.specLabel(spec) or ns.specName(spec) or "?", function(on)
+      panel.specChoice = on and spec or nil -- unpicking goes back to yours
+      syncSpec()
+      pt.refilter(true)
+    end)
+    chip.spec = spec
+    S.tooltip(chip, function()
+      GameTooltip:AddLine(ns.specName(spec) or "?")
+      GameTooltip:AddLine("Only this specialization's recipes, with those anyone can make. Click again for yours.", 1, 1, 1, true)
+    end, "ANCHOR_RIGHT")
+    specChips[spec] = chip
+    return chip
+  end
+  syncSpec = function()
+    local choice = panel.specChoice
+    specSets:SetValue(choice == "all" and "all" or choice == nil and "mine" or nil)
+    for spec, chip in pairs(specChips) do chip:SetChecked(choice == spec) end
+    local mine = pt.mySpecs()
+    local names = {}
+    for i, spec in ipairs(mine) do names[i] = ns.specLabel(spec) or "?" end
+    specFound:SetText(#names > 0 and ("yours: " .. table.concat(names, " + ")) or "none on this character")
+  end
+  local specSep = S.hline(filters, "ARTWORK")
 
   local thresholds = S.caption(filters, "Minimums")
-  thresholds:SetPoint("TOPLEFT", PAD, -160)
 
-  -- Row centres, below the Minimums caption.
-  local Y1, Y2, Y3 = -188, -188 - ROW, -188 - 2 * ROW
-  local function rowLabel(text, y)
+  local ROW_H = 28
+  local function rowLabel(text)
     local fs = S.text(filters, 11, "medium", C.text)
-    fs:SetPoint("LEFT", filters, "TOPLEFT", PAD, y)
     fs:SetText(text)
     return fs
   end
 
   -- Min profit: gold and silver boxes (db.minProfit, copper). Empty = no limit.
-  rowLabel("Profit per craft", Y1)
+  local profitLabel = rowLabel("Profit per craft")
   local goldBox = S.input(filters, { width = 54, maxLetters = 5, numeric = true, hint = "0" })
   local silverBox = S.input(filters, { width = 38, maxLetters = 2, numeric = true, hint = "0" })
   local sUnit = S.text(filters, 10, "semibold", C.silver)
   sUnit:SetText("s")
-  sUnit:SetPoint("RIGHT", filters, "TOPRIGHT", -PAD, Y1)
   silverBox.frame:SetPoint("RIGHT", sUnit, "LEFT", -4, 0)
   local gUnit = S.text(filters, 10, "semibold", C.gold)
   gUnit:SetText("g")
@@ -407,11 +445,10 @@ local function createPanel(host)
     end, "ANCHOR_RIGHT")
   end
 
-  rowLabel("Margin", Y2)
+  local marginLabel = rowLabel("Margin")
   local marginBox = S.input(filters, { width = 54, maxLetters = 4, hint = "0" })
   local pct = S.text(filters, 10, "semibold", C.text3)
   pct:SetText("%")
-  pct:SetPoint("RIGHT", filters, "TOPRIGHT", -PAD, Y2)
   marginBox.frame:SetPoint("RIGHT", pct, "LEFT", -4, 0)
   local function showMinMargin() marginBox:SetText(db.minMargin and tostring(db.minMargin) or "") end
   marginBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
@@ -430,12 +467,11 @@ local function createPanel(host)
   marginBox:SetScript("OnTabPressed", function() goldBox:SetFocus() end)
 
   -- With both set: must a recipe meet both, or either?
-  local needLabel = rowLabel("Must meet", Y3)
+  local needLabel = rowLabel("Must meet")
   local need = S.segmented(filters, { { "all", "Both" }, { "any", "Either" } }, function(v)
     db.minAny = v == "any" or nil
     pt.refilter(true)
   end)
-  need:SetPoint("RIGHT", filters, "TOPRIGHT", -PAD, Y3)
   S.tooltip(need, function()
     GameTooltip:AddLine("Minimum profit and margin")
     GameTooltip:AddLine("Both: a recipe must meet both minimums. Either: meeting one is enough. Only used with both set.", 1, 1, 1, true)
@@ -451,10 +487,62 @@ local function createPanel(host)
   done:SetPoint("BOTTOMRIGHT", -PAD, 12)
   done:SetScript("OnClick", function() filters:Hide() end)
 
+  local function layoutFilters()
+    local y = -118 -- the line under Show
+    local specs = panel.profSpecs or {}
+    local hasSpecs = #specs > 0
+    for _, el in ipairs({ specTitle, specFound, specSets, specSep }) do el:SetShown(hasSpecs) end
+    for _, chip in pairs(specChips) do chip:Hide() end
+    if hasSpecs then
+      y = y - 16
+      specTitle:ClearAllPoints()
+      specTitle:SetPoint("TOPLEFT", PAD, y)
+      specFound:ClearAllPoints()
+      specFound:SetPoint("TOPRIGHT", -PAD, y + 1)
+      y = y - 14
+      specSets:ClearAllPoints()
+      specSets:SetPoint("TOPLEFT", PAD, y)
+      y = y - ROW_H - 8
+      local x = PAD
+      for _, spec in ipairs(specs) do
+        local chip = chipFor(spec)
+        chip:SetChecked(panel.specChoice == spec)
+        local w = chip:GetWidth()
+        if x > PAD and x + w > POP_W - PAD then
+          x = PAD
+          y = y - ROW_H - 6
+        end
+        chip:ClearAllPoints()
+        chip:SetPoint("TOPLEFT", x, y)
+        chip:Show()
+        x = x + w + 6
+      end
+      y = y - ROW_H - 12
+      specSep:ClearAllPoints()
+      specSep:SetPoint("TOPLEFT", 1, y)
+      specSep:SetPoint("TOPRIGHT", -1, y)
+    end
+    -- Minimums: the caption, then three rows ROW apart (centres).
+    thresholds:ClearAllPoints()
+    thresholds:SetPoint("TOPLEFT", PAD, y - 16)
+    local y1 = y - 44
+    local rows = { { profitLabel, sUnit }, { marginLabel, pct }, { needLabel, need } }
+    for i, r in ipairs(rows) do
+      local cy = y1 - (i - 1) * ROW
+      r[1]:ClearAllPoints()
+      r[1]:SetPoint("LEFT", filters, "TOPLEFT", PAD, cy)
+      r[2]:ClearAllPoints()
+      r[2]:SetPoint("RIGHT", filters, "TOPRIGHT", -PAD, cy)
+    end
+    filters:SetHeight(-(y1 - 2 * ROW) + 62)
+  end
+
   local function updateReset()
     reset:SetEnabled(pt.activeFilterCount() > 0 or db.minAny ~= nil)
   end
   local function syncFilters()
+    layoutFilters()
+    syncSpec()
     for _, box in ipairs(includes) do box:SetChecked(not db[box.key]) end
     showMinProfit()
     showMinMargin()
@@ -465,13 +553,15 @@ local function createPanel(host)
     updateReset()
   end
   reset:SetScript("OnClick", function()
-    db.hideIncomplete, db.hideUnlisted, db.hideOtherSpecs, db.minProfit, db.minMargin, db.minAny = nil, nil, nil, nil, nil, nil
+    db.hideIncomplete, db.hideUnlisted, db.minProfit, db.minMargin, db.minAny = nil, nil, nil, nil, nil
+    panel.specChoice = nil -- back to yours
     syncFilters()
     pt.refilter(true)
   end)
   filters:HookScript("OnShow", syncFilters)
   panel.syncFilters = syncFilters
   panel.filters, panel.filterBoxes = filters, includes
+  panel.specSets, panel.specChips = specSets, specChips
   syncFilters()
 
   ------------------------------------------------------------------------
@@ -614,7 +704,8 @@ local function createPanel(host)
   empty.button:SetScript("OnClick", function()
     panel.search:SetText("")
     db.hideIncomplete, db.hideUnlisted, db.minProfit, db.minMargin = nil, nil, nil, nil
-    db.profitableOnly, db.skillUpsOnly, db.hideOtherSpecs = nil, nil, nil
+    db.profitableOnly, db.skillUpsOnly = nil, nil
+    panel.specChoice = "all"
     for _, c in ipairs(panel.chips) do c:SetChecked(false) end
     if filters:IsShown() then syncFilters() end
     if db.recipeFilter then
@@ -792,7 +883,7 @@ local function createPanel(host)
     local counts = shownN < total and ("%s%d|r of %d shown"):format(H.text, shownN, total) or ("%s%d|r recipes"):format(H.text, total)
     panel.counts:SetText(counts .. "  " .. DOT .. "  " .. ("%s%d|r profitable"):format(H.text, profitable))
     if shownN == 0 then
-      local filtersOn = pt.activeFilterCount() > 0 or db.profitableOnly or db.skillUpsOnly
+      local filtersOn = pt.activeFilterCount() > 0 or db.profitableOnly or db.skillUpsOnly or pt.specFilterSet() ~= nil
       if panel.searchWords then
         empty.title:SetText("No recipes match")
         empty.text:SetText(("Nothing matches \"%s\"%s."):format(panel.searchRaw, filtersOn and " with the current filters" or ""))
